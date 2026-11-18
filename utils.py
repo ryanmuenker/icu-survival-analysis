@@ -179,19 +179,16 @@ def _profile_row(label: str, group: pd.DataFrame, source_size: int) -> tuple:
     )
 
 
-def exclusion_profile(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """Profile the stays the eligibility rules remove, beside the cohort they leave behind.
-
-    The excluded pool sits outside every split, so this describes cohort construction,
-    not any held-out stay.
-    """
+def exclusion_profile(train: pd.DataFrame, data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """Compare out-of-cohort stays with the retained training split only."""
     df = _read_source(Path(data_dir))
     _, _, keep, attribution = _cohort_with_mask(df)
     excluded = df.loc[~keep].copy()
     excluded["rule"] = attribution.loc[excluded.index]
     rows = [_profile_row(f"Excluded — {rule}", group, len(df)) for rule, group in excluded.groupby("rule")]
     rows.append(_profile_row("All excluded stays", excluded, len(df)))
-    rows.append(_profile_row("Retained cohort", df.loc[keep], len(df)))
+    rows.append(_profile_row("Retained training stays",
+                             train.assign(**{"In-hospital_death": train["event_type"].eq(1)}), len(df)))
     columns = ["group", "n", "share of source %", "median age", "CCU share", "CSRU share", "SICU share",
                "in-hospital death rate"]
     return pd.DataFrame(rows, columns=columns)
