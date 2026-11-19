@@ -295,13 +295,15 @@ def review_policy(y, risk, threshold):
 def compare_scores(y, scores, training_rate, seed, draws=500):
     y, predictions = np.asarray(y), scores.to_numpy()
     reference = scores.columns.get_loc("Cox CIF")
-    metrics = ["AUROC", "Average precision", "Brier", "Brier skill", "AUROC difference vs Cox"]
+    metrics = ["AUROC", "Average precision", "Brier", "Brier skill", "AUROC difference vs Cox",
+               "AP difference vs Cox", "Brier difference vs Cox"]
 
     def measure(labels, pred):
         auc = np.array([roc_auc_score(labels, col) for col in pred.T])
-        ap = [average_precision_score(labels, col) for col in pred.T]
+        ap = np.array([average_precision_score(labels, col) for col in pred.T])
         brier = np.mean((pred-labels[:, None])**2, axis=0)
-        return np.column_stack((auc, ap, brier, 1-brier/np.mean((labels-training_rate)**2), auc-auc[reference]))
+        return np.column_stack((auc, ap, brier, 1-brier/np.mean((labels-training_rate)**2),
+                                auc-auc[reference], ap-ap[reference], brier-brier[reference]))
 
     estimate = measure(y, predictions)
     rng = np.random.default_rng(seed)
@@ -337,7 +339,7 @@ def predict_scores(bundle, frame):
     x = model_features(frame)
     return pd.DataFrame({
         "Cox CIF": cox_death_risk(bundle["cox"], bundle["preprocessor"].transform(x), bundle["horizon"]),
-        "Logistic": bundle["logistic"].predict_proba(x)[:, 1],
+        **{name: pipeline.predict_proba(x)[:, 1] for name, pipeline in bundle["classifiers"].items()},
         "Training prevalence": bundle["training_rate"],
     }, index=frame.index)
 

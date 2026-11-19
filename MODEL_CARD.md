@@ -11,7 +11,7 @@
 
 ## 1. Model details
 
-At ICU admission, the reference model estimates two rates: dying in hospital and being discharged alive. It combines them to estimate the chance of dying **in this hospital stay by day 7**. It uses age and ICU service at admission. It does not use later labs, severity scores, length of stay or whether a death date is recorded. Two comparisons are a logistic model on the same inputs and assigning everyone the training cohort's average day-7 risk. No recalibration is fitted in the starter. **Sources: Steps 2, 5, 7–8.**
+At ICU admission, the reference model estimates two rates: dying in hospital and being discharged alive. It combines them to estimate the chance of dying **in this hospital stay by day 7**. Development compares it with logistic regression, a decision tree, a random forest and a constant training-average forecast. The fitted candidates use age and ICU service at admission; none uses later labs, severity scores, length of stay or whether a death date is recorded. The classifiers are tuned within training folds. No model or cutoff has been selected for clinical use, and no recalibration is fitted. **Sources: Steps 2, 5, 7–10.**
 
 ## 2. Intended use and human oversight
 
