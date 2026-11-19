@@ -12,6 +12,7 @@ from urllib.request import urlopen
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 
 
@@ -90,7 +91,7 @@ def _read_source(directory: Path) -> pd.DataFrame:
     return df
 
 
-def _build_cohort(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _cohort_with_mask(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
     death = df["In-hospital_death"].eq(1)
     los = df["Length_of_stay"]
     survival = df["Survival"]
@@ -101,17 +102,25 @@ def _build_cohort(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         ("For live discharges: Survival unknown (−1) or after discharge", death | survival.eq(-1) | survival.gt(los)),
     )
     keep = pd.Series(True, index=df.index)
+    attribution = pd.Series("Retained", index=df.index, dtype="object")
     counts = [("Source Set A stays", 0, len(df))]
     for name, valid in rules:
-        excluded = int((keep & ~valid).sum())
+        newly_excluded = keep & ~valid
+        attribution = attribution.mask(newly_excluded, name)
+        excluded = int(newly_excluded.sum())
         keep &= valid
         counts.append((name, excluded, int(keep.sum())))
-    cohort = df.loc[keep, ["recordid", *FEATURES, "Gender"]].copy()
+    cohort = df.loc[keep, ["recordid", *FEATURES, "Gender", "Length_of_stay"]].copy()
     cohort["time_days"] = survival.where(death, los).loc[keep]
     cohort["event_type"] = (2 - df.loc[keep, "In-hospital_death"]).astype("int8")
     cohort["death_by_day7"] = (cohort["event_type"].eq(1) & cohort["time_days"].le(HORIZON_DAYS)).astype("int8")
     flow = pd.DataFrame(counts, columns=["step", "excluded", "remaining"])
-    return cohort.sort_values("recordid", ignore_index=True), flow
+    return cohort.sort_values("recordid", ignore_index=True), flow, keep, attribution
+
+
+def _build_cohort(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    cohort, flow, _, _ = _cohort_with_mask(df)
+    return cohort, flow
 
 
 def _prepare(data_dir: Path, *, require_saved_manifest: bool) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, Path, str]:
@@ -160,6 +169,81 @@ def load_final_test(expected_manifest_sha256: str, data_dir: Path = DATA_DIR) ->
         raise ValueError("Supply the frozen development manifest SHA-256 before opening the holdout.")
     cohort, _, split, _, _ = _prepare(data_dir, require_saved_manifest=True)
     return cohort.loc[split.eq("test")].reset_index(drop=True)
+
+
+def _profile_row(label: str, group: pd.DataFrame, source_size: int) -> tuple:
+    return (
+        label, len(group), 100 * len(group) / source_size, group["Age"].median(),
+        group["CCU"].mean(), group["CSRU"].mean(), group["SICU"].mean(),
+        group["In-hospital_death"].mean(),
+    )
+
+
+def exclusion_profile(train: pd.DataFrame, data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """Compare out-of-cohort stays with the retained training split only."""
+    df = _read_source(Path(data_dir))
+    _, _, keep, attribution = _cohort_with_mask(df)
+    excluded = df.loc[~keep].copy()
+    excluded["rule"] = attribution.loc[excluded.index]
+    rows = [_profile_row(f"Excluded — {rule}", group, len(df)) for rule, group in excluded.groupby("rule")]
+    rows.append(_profile_row("All excluded stays", excluded, len(df)))
+    rows.append(_profile_row("Retained training stays",
+                             train.assign(**{"In-hospital_death": train["event_type"].eq(1)}), len(df)))
+    columns = ["group", "n", "share of source %", "median age", "CCU share", "CSRU share", "SICU share",
+               "in-hospital death rate"]
+    return pd.DataFrame(rows, columns=columns)
+
+
+def clock_sensitivity(data_dir: Path = DATA_DIR) -> pd.DataFrame:
+    """Compare the recorded death-day clock with the class length-of-stay clock.
+
+    Development splits only; the holdout is never requested here.
+    """
+    cohort, _, split, _, _ = _prepare(Path(data_dir), require_saved_manifest=False)
+    frame = cohort.assign(split=split.to_numpy())
+    frame = frame.loc[frame["split"].isin(["train", "validation"])].copy()
+    frame["recorded_day7"] = (frame["event_type"].eq(1) & frame["time_days"].le(HORIZON_DAYS)).astype(int)
+    frame["los_day7"] = (frame["event_type"].eq(1) & frame["Length_of_stay"].le(HORIZON_DAYS)).astype(int)
+    rows = []
+    for name, group in list(frame.groupby("split", sort=False)) + [("train + validation", frame)]:
+        rows.append({
+            "split": name, "n": len(group),
+            "recorded death by day 7": int(group["recorded_day7"].sum()),
+            "recorded prevalence": group["recorded_day7"].mean(),
+            "LOS-clock death by day 7": int(group["los_day7"].sum()),
+            "LOS-clock prevalence": group["los_day7"].mean(),
+            "discordant labels": int(group["recorded_day7"].ne(group["los_day7"]).sum()),
+            "deaths by day 7 with hospital exit after day 7":
+                int((group["recorded_day7"].eq(1) & group["los_day7"].eq(0)).sum()),
+            "deaths whose recorded exit day is later than the death day":
+                int((group["event_type"].eq(1) & group["Length_of_stay"].gt(group["time_days"])).sum()),
+        })
+    return pd.DataFrame(rows)
+
+
+def leakage_demonstration(train: pd.DataFrame, validation: pd.DataFrame) -> pd.DataFrame:
+    """Show how a post-admission field can flatter performance. Development splits only."""
+    def prepare(frame: pd.DataFrame) -> pd.DataFrame:
+        out = frame.copy()
+        out["death_by_day7_los_clock"] = (out["event_type"].eq(1)
+                                          & out["Length_of_stay"].le(HORIZON_DAYS)).astype(int)
+        return out
+
+    tr, va = prepare(train), prepare(validation)
+    feature_sets = {"Length_of_stay only (not available at admission)": ["Length_of_stay"],
+                    "Allowlisted admission features": list(FEATURES)}
+    rows = []
+    for clock, label in [("recorded death day", "death_by_day7"), ("class LOS clock", "death_by_day7_los_clock")]:
+        for name, columns in feature_sets.items():
+            model = LogisticRegression(max_iter=1000).fit(tr[columns], tr[label])
+            rows.append({
+                "label clock": clock, "features": name,
+                "AUROC train": roc_auc_score(tr[label], model.predict_proba(tr[columns])[:, 1]),
+                "AUROC validation": roc_auc_score(va[label], model.predict_proba(va[columns])[:, 1]),
+                "train n": len(tr), "train events": int(tr[label].sum()),
+                "validation n": len(va), "validation events": int(va[label].sum()),
+            })
+    return pd.DataFrame(rows)
 
 
 def cox_death_risk(models, features, horizon):
