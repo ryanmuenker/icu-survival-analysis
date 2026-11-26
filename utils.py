@@ -196,31 +196,28 @@ def exclusion_profile(train: pd.DataFrame, data_dir: Path = DATA_DIR) -> pd.Data
     return pd.DataFrame(rows, columns=columns)
 
 
-def clock_sensitivity(data_dir: Path = DATA_DIR) -> pd.DataFrame:
-    """Compare the recorded death-day clock with the class length-of-stay clock.
-
-    Development splits only; the holdout is never requested here.
-    """
-    cohort, _, split, _, _ = _prepare(Path(data_dir), require_saved_manifest=False)
-    frame = cohort.assign(split=split.to_numpy())
-    frame = frame.loc[frame["split"].isin(["train", "validation"])].copy()
-    frame["recorded_day7"] = (frame["event_type"].eq(1) & frame["time_days"].le(HORIZON_DAYS)).astype(int)
-    frame["los_day7"] = (frame["event_type"].eq(1) & frame["Length_of_stay"].le(HORIZON_DAYS)).astype(int)
+def clock_sensitivity(train: pd.DataFrame, validation: pd.DataFrame) -> pd.DataFrame:
+    """Compare the two day-7 clocks on the supplied development stays."""
     rows = []
-    for name, group in list(frame.groupby("split", sort=False)) + [("train + validation", frame)]:
+    for name, group in (("train", train), ("validation", validation)):
+        death = group["event_type"].eq(1)
+        recorded = group["death_by_day7"].eq(1)
+        los = death & group["Length_of_stay"].le(HORIZON_DAYS)
         rows.append({
             "split": name, "n": len(group),
-            "recorded death by day 7": int(group["recorded_day7"].sum()),
-            "recorded prevalence": group["recorded_day7"].mean(),
-            "LOS-clock death by day 7": int(group["los_day7"].sum()),
-            "LOS-clock prevalence": group["los_day7"].mean(),
-            "discordant labels": int(group["recorded_day7"].ne(group["los_day7"]).sum()),
+            "recorded death by day 7": int(recorded.sum()),
+            "LOS-clock death by day 7": int(los.sum()),
+            "discordant labels": int(recorded.ne(los).sum()),
             "deaths by day 7 with hospital exit after day 7":
-                int((group["recorded_day7"].eq(1) & group["los_day7"].eq(0)).sum()),
+                int((recorded & ~los).sum()),
             "deaths whose recorded exit day is later than the death day":
-                int((group["event_type"].eq(1) & group["Length_of_stay"].gt(group["time_days"])).sum()),
+                int((death & group["Length_of_stay"].gt(group["time_days"])).sum()),
         })
-    return pd.DataFrame(rows)
+    counts = pd.DataFrame(rows).set_index("split")
+    counts.loc["train + validation"] = counts.sum()
+    counts.insert(2, "recorded prevalence", counts["recorded death by day 7"] / counts["n"])
+    counts.insert(4, "LOS-clock prevalence", counts["LOS-clock death by day 7"] / counts["n"])
+    return counts.reset_index()
 
 
 def leakage_demonstration(train: pd.DataFrame, validation: pd.DataFrame) -> pd.DataFrame:
@@ -249,11 +246,14 @@ def leakage_demonstration(train: pd.DataFrame, validation: pd.DataFrame) -> pd.D
 
 
 def cox_death_risk(models, features, horizon):
+    baselines = {cause: models[cause].baseline_cumulative_hazard_.iloc[:, 0].loc[:horizon]
+                 for cause in ("died", "discharged")}
+    if not baselines["died"].index.equals(baselines["discharged"].index):
+        raise ValueError(f"Death and discharge baseline time indexes must match through day {horizon}.")
     increments = {}
-    for cause, model in models.items():
-        baseline = model.baseline_cumulative_hazard_.iloc[:, 0].loc[:horizon]
+    for cause, baseline in baselines.items():
         jumps = np.diff(baseline.to_numpy(), prepend=0)
-        increments[cause] = jumps[:, None] * model.predict_partial_hazard(features).to_numpy()
+        increments[cause] = jumps[:, None] * models[cause].predict_partial_hazard(features).to_numpy()
     death = increments["died"]
     total = death + increments["discharged"]
     prior = np.cumsum(total, axis=0) - total

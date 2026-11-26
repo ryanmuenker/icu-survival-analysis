@@ -6,6 +6,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeClassifier
 
 
@@ -22,7 +23,10 @@ def _specifications(seed):
 
 
 def _pipeline(estimator):
-    return Pipeline([('impute', SimpleImputer(strategy='median')), ('model', estimator)])
+    steps = [('impute', SimpleImputer(strategy='median'))]
+    if isinstance(estimator, LogisticRegression):
+        steps.append(('scale', StandardScaler()))
+    return Pipeline([*steps, ('model', estimator)])
 
 
 def fit_candidates(X_train, y_train, seed):
