@@ -85,12 +85,10 @@ def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, 
     null_scores = np.empty((label_shuffles, 2))
     for draw in range(label_shuffles):
         negative = clone(forest).fit(X_train, label_rng.permutation(labels))
+        surface = _probability(negative, grid).reshape(matrix.shape)
         if draw == 0:
-            first_null_matrix = _probability(negative, grid).reshape(matrix.shape)
-            scores = first_null_matrix[av, sv]
-        else:
-            scores = _probability(negative, X_val)
-        null_scores[draw] = _metrics(y_val, scores)
+            first_null_matrix = surface
+        null_scores[draw] = _metrics(y_val, surface[av, sv])
     null_draws = pd.DataFrame(null_scores, columns=['AUROC', 'AP'])
     null_draws.index = pd.RangeIndex(1, label_shuffles + 1, name='shuffled-label refit')
     permutations = [feature_rng.permutation(len(X_val)) for _ in range(repeats)]
@@ -117,6 +115,7 @@ def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, 
     null_summary.insert(0, 'real forest', observed)
     null_summary['null draws ≥ real'] = null_draws.ge(observed).sum()
     null_summary['draws'] = label_shuffles
+    null_summary['empirical p'] = (null_summary['null draws ≥ real'] + 1) / (label_shuffles + 1)
     return {'local_shap': local, 'global_shap': global_shap, 'examples': examples,
             'max_error': float(np.abs(reconstructed - risk).max()), 'ice': ice, 'pdp': pdp,
             'performance': performance, 'permutation': importance.set_index(['model', 'group']),
