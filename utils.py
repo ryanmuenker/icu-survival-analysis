@@ -244,11 +244,14 @@ def leakage_demonstration(train: pd.DataFrame, validation: pd.DataFrame) -> pd.D
 
 
 def cox_death_risk(models, features, horizon):
+    baselines = {cause: models[cause].baseline_cumulative_hazard_.iloc[:, 0].loc[:horizon]
+                 for cause in ("died", "discharged")}
+    if not baselines["died"].index.equals(baselines["discharged"].index):
+        raise ValueError(f"Death and discharge baseline time indexes must match through day {horizon}.")
     increments = {}
-    for cause, model in models.items():
-        baseline = model.baseline_cumulative_hazard_.iloc[:, 0].loc[:horizon]
+    for cause, baseline in baselines.items():
         jumps = np.diff(baseline.to_numpy(), prepend=0)
-        increments[cause] = jumps[:, None] * model.predict_partial_hazard(features).to_numpy()
+        increments[cause] = jumps[:, None] * models[cause].predict_partial_hazard(features).to_numpy()
     death = increments["died"]
     total = death + increments["discharged"]
     prior = np.cumsum(total, axis=0) - total
