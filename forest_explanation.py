@@ -28,12 +28,14 @@ def _permutation(model_name, matrix, age, service, y, reference, permutations):
     return rows
 
 
-def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, remove_service=True):
+def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, label_shuffles=99, remove_service=True):
     """Explain the fitted four-input forest on validation against all training stays."""
     if tuple(X_train.columns) != FEATURES or tuple(X_val.columns) != FEATURES:
         raise ValueError(f'Expected features {FEATURES} in fitted order.')
     if repeats < 2:
         raise ValueError('Use at least two shuffles to estimate permutation variability.')
+    if label_shuffles < 2:
+        raise ValueError('Use at least two shuffled-label refits for the negative control.')
     age_name, *service_names = FEATURES
     combined = pd.concat([X_train, X_val], ignore_index=True)
     service_rows = pd.MultiIndex.from_frame(combined[service_names])
@@ -78,18 +80,28 @@ def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, 
     ice.columns = [f'{service_label(code)} (n={count})' for code, count in zip(observed_services, counts)]
     pdp = (ice @ (counts / len(sv))).rename('Validation PDP')
 
-    rng = np.random.default_rng(seed)
-    permuted_train_y = rng.permutation(np.asarray(y_train))
-    negative = clone(forest).fit(X_train, permuted_train_y)
-    negative_matrix = _probability(negative, grid).reshape(matrix.shape)
-    permutations = [rng.permutation(len(X_val)) for _ in range(repeats)]
+    label_rng, feature_rng = np.random.default_rng(seed).spawn(2)
+    labels = np.asarray(y_train)
+    null_scores = np.empty((label_shuffles, 2))
+    for draw in range(label_shuffles):
+        negative = clone(forest).fit(X_train, label_rng.permutation(labels))
+        if draw == 0:
+            first_null_matrix = _probability(negative, grid).reshape(matrix.shape)
+            scores = first_null_matrix[av, sv]
+        else:
+            scores = _probability(negative, X_val)
+        null_scores[draw] = _metrics(y_val, scores)
+    null_draws = pd.DataFrame(null_scores, columns=['AUROC', 'AP'])
+    null_draws.index = pd.RangeIndex(1, label_shuffles + 1, name='shuffled-label refit')
+    permutations = [feature_rng.permutation(len(X_val)) for _ in range(repeats)]
     performance = []
     importance = []
     real_ranks = pd.Series(risk).rank()
-    for label, surface in [('Real forest', matrix), ('Shuffled training labels', negative_matrix)]:
+    for label, surface in [('Real forest', matrix), ('Shuffled labels (first draw only)', first_null_matrix)]:
         scores = surface[av, sv]
         metrics = _metrics(y_val, scores)
-        performance.append((label, *metrics, pd.Series(scores).rank().corr(real_ranks)))
+        if label == 'Real forest':
+            performance.append((label, *metrics, 1.0))
         importance.extend(_permutation(label, surface, av, sv, y_val, metrics, permutations))
     if remove_service:
         reduced = clone(forest).fit(X_train[[age_name]], y_train)
@@ -99,6 +111,13 @@ def explain_forest(forest, X_train, y_train, X_val, y_val, *, seed, repeats=20, 
     importance = pd.DataFrame(importance, columns=['model', 'group', 'AUROC drop', 'AUROC drop SD', 'AP drop', 'AP drop SD'])
     for metric in ['AUROC', 'AP']:
         importance[f'{metric} rank'] = importance.groupby('model')[f'{metric} drop'].rank(ascending=False, method='min').astype(int)
+    null_summary = null_draws.quantile([0.025, 0.5, 0.975]).T
+    null_summary.columns = ['null 2.5%', 'null median', 'null 97.5%']
+    observed = performance.loc['Real forest', null_draws.columns]
+    null_summary.insert(0, 'real forest', observed)
+    null_summary['null draws ≥ real'] = null_draws.ge(observed).sum()
+    null_summary['draws'] = label_shuffles
     return {'local_shap': local, 'global_shap': global_shap, 'examples': examples,
             'max_error': float(np.abs(reconstructed - risk).max()), 'ice': ice, 'pdp': pdp,
-            'performance': performance, 'permutation': importance.set_index(['model', 'group'])}
+            'performance': performance, 'permutation': importance.set_index(['model', 'group']),
+            'null_draws': null_draws, 'null_summary': null_summary}
