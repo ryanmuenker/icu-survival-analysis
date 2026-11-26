@@ -45,7 +45,7 @@ The teaching scenario compares a **5% risk trigger** with a separate ceiling of 
 
 The source excluded ICU stays under 48 hours. That fact is unknown at admission, so this is not evidence for scoring every arrival. Death day and hospital-exit day are not always equal; integer-day timing and exclusion of inconsistent records can change who counts as an early death. Service can reflect referral patterns rather than illness biology. The discharge model's constant-effect assumption needs investigation; incorrect discharge rates can distort the predicted chance of death even when the death model ranks well. Historical associations cannot show that an extra review helps. False alerts divert clinicians; missed alerts must never block usual escalation. **Sources: Steps 3, 6–7, 9 and 12–14.**
 
-**Tree benchmark:** The tree predicted zero risk for 123 validation stays in cardiac surgery recovery; two of those patients died in hospital by day 7. Zero means no deaths were observed in the corresponding training leaves, not that a patient is safe. Any positive tree-score cutoff would miss both cases. The tree is reported for comparison, not as a rule to withhold review. **Source: Step 8, validation leaf table.**
+**Tree benchmark:** The tree predicted zero risk for 136 validation stays (110 in cardiac surgery recovery and 26 younger surgical-ICU stays); three of those patients died in hospital by day 7, two of them in cardiac surgery recovery. Zero means no deaths were observed in the corresponding training leaves, not that a patient is safe. Any positive tree-score cutoff would miss all three. The tree is reported for comparison, not as a rule to withhold review. **Source: Step 8, validation leaf table.**
 
 ## 8. Monitoring and maintenance
 
