@@ -2,8 +2,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from lifelines import CoxPHFitter, KaplanMeierFitter, NelsonAalenFitter
-from lifelines.statistics import logrank_test
+from lifelines.statistics import logrank_test, multivariate_logrank_test, proportional_hazard_test
 from lifelines.utils import restricted_mean_survival_time
+from sklearn.metrics import roc_auc_score
 
 from utils import _wilson, cox_death_risk
 
@@ -144,3 +145,143 @@ def discharge_sensitivity(cox_data, models, xv, val, horizon, reference_cif):
     case = val.iloc[[i]][["recordid", *xv.columns]].assign(death_only_net=net[i], original_CIF=reference[i], early_fit_CIF=alternative[i],
                                                            difference=delta[i], observed_death=int(outcome[i]))
     return pd.concat(period_tables, names=["discharge period", "contrast"]), summary, case
+
+
+def _service_labels(frame):
+    """ICU service of each stay; all three indicators zero means the medical ICU (the reference)."""
+    return np.select([frame["CCU"].eq(1), frame["CSRU"].eq(1), frame["SICU"].eq(1)], ["CCU", "CSRU", "SICU"],
+                     "MICU (reference)")
+
+
+def competing_risk_summary(train, days=(7, 14, 30)):
+    """Where every training stay is on each day: died in hospital, discharged alive, or still in hospital.
+
+    With complete hospital outcomes the death CIF on day d is simply deaths by d divided by all stays.
+    1 - KM is shown next to it because it treats discharge as censoring and so overstates in-hospital risk.
+    """
+    death, discharge, time = train["event_type"].eq(1), train["event_type"].eq(2), train["time_days"]
+    km = KaplanMeierFitter().fit(time, death)
+    grid = np.arange(0, 31)
+    curves = pd.DataFrame({"died in hospital": [(death & time.le(d)).mean() for d in grid],
+                           "discharged alive": [(discharge & time.le(d)).mean() for d in grid]},
+                          index=pd.Index(grid, name="day"))
+    curves["still in hospital"] = 1 - curves.sum(axis=1)
+    one_minus_km = 1 - km.predict(grid).to_numpy()
+    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 4.2), layout="constrained")
+    left.stackplot(grid, curves.T.to_numpy(), labels=list(curves.columns), colors=["#c2410c", "#2563eb", "#d1d5db"])
+    left.set(xlim=(0, 30), ylim=(0, 1), xlabel="Days since ICU admission", ylabel="Share of all training stays",
+             title="Every stay ends one of two ways")
+    left.legend(loc="center right", fontsize=8)
+    right.step(grid, curves["died in hospital"], where="post", color="#c2410c", label="Death CIF (real in-hospital risk)")
+    right.step(grid, one_minus_km, where="post", color="#c2410c", linestyle="--",
+               label="1 - KM (as if nobody were discharged)")
+    right.set(xlim=(0, 30), xlabel="Days since ICU admission", ylabel="Risk of in-hospital death",
+              title="1 - KM drifts above the real risk as discharges pile up")
+    right.legend(fontsize=8)
+    table = pd.DataFrame([{
+        "day": d, "died in hospital (death CIF)": curves.loc[d, "died in hospital"],
+        "discharged alive (discharge CIF)": curves.loc[d, "discharged alive"],
+        "still in hospital": curves.loc[d, "still in hospital"], "1 - KM": one_minus_km[d],
+        "1 - KM / death CIF": one_minus_km[d] / curves.loc[d, "died in hospital"],
+        "at risk just before day": int(time.ge(d).sum()),
+        "net RMST to day (days)": restricted_mean_survival_time(km, t=d),
+    } for d in days]).set_index("day")
+    return table, fig
+
+
+def service_survival(train, horizon):
+    """Day-`horizon` death CIF by ICU service (Wilson 95% CI), KM curves and log-rank tests on training stays."""
+    death = train["event_type"].eq(1)
+    service = pd.Series(_service_labels(train), index=train.index)
+    fig, ax = plt.subplots(figsize=(7.5, 4.2), layout="constrained")
+    rows = []
+    for name in ["MICU (reference)", "CCU", "CSRU", "SICU"]:
+        mask = service.eq(name)
+        time, event = train["time_days"][mask], death[mask]
+        km = KaplanMeierFitter(label=name).fit(time, event)
+        km.plot_survival_function(ax=ax, ci_show=False)
+        n, deaths = int(mask.sum()), int((event & time.le(horizon)).sum())
+        low, high = _wilson(deaths, n)
+        rows.append({"ICU service": name, "stays": n, f"deaths by day {horizon}": deaths,
+                     f"day-{horizon} death CIF": deaths / n, "CIF lower 95%": low, "CIF upper 95%": high,
+                     f"net RMST to day {horizon} (days)": restricted_mean_survival_time(km, t=horizon)})
+    full = multivariate_logrank_test(train["time_days"], service, death)
+    window = multivariate_logrank_test(train["time_days"].clip(upper=horizon), service, death & train["time_days"].le(horizon))
+    tests = pd.DataFrame([{"follow-up": "all days", "chi-square": full.test_statistic, "df": full.degrees_of_freedom, "p": full.p_value},
+                          {"follow-up": f"days 0-{horizon} only", "chi-square": window.test_statistic,
+                           "df": window.degrees_of_freedom, "p": window.p_value}]).set_index("follow-up")
+    ax.set(xlim=(0, 30), xlabel="Days since ICU admission", ylabel="Death-specific net survival",
+           title="KM by ICU service (live discharge censored)")
+    return pd.DataFrame(rows).set_index("ICU service"), tests, fig
+
+
+def _cif_from_cumulative_hazards(death_hazard, discharge_hazard):
+    """Two-cause CIF from cumulative hazards on a shared daily grid (rows are days, columns are stays)."""
+    death_step = np.diff(death_hazard, axis=0, prepend=0)
+    discharge_step = np.diff(discharge_hazard, axis=0, prepend=0)
+    total = death_step + discharge_step
+    prior = np.cumsum(total, axis=0) - total
+    share = np.divide(death_step, total, out=np.zeros_like(death_step), where=total > 0)
+    return (np.exp(-prior) * -np.expm1(-total) * share).sum(axis=0)
+
+
+def discharge_ph_remedy(cox_data, models, xv, val, horizon, reference_cif):
+    """How much do the proportional-hazards (PH) problems matter for the day-`horizon` death risk?
+
+    1. PH p-values on four time scales (rank, Kaplan-Meier, log, identity) for the death model, the original discharge
+       model and a discharge model stratified by ICU service. A small p on most scales means the effect changes over
+       the stay; a pass on one scale only is not reassuring.
+    2. The age effect on discharge in the first `horizon` days versus later (stratified fits): a period-specific
+       (piecewise) age effect is the remedy for an effect that changes over time.
+    3. The day-`horizon` death CIF recomputed with the stratified discharge model from daily cumulative hazards. As a
+       code check, the same recomputation with the original discharge model must reproduce `reference_cif`.
+    """
+    transforms = ("rank", "km", "log", "identity")
+    strat = pd.DataFrame({"Age": cox_data["Age"], "service": _service_labels(cox_data), "time": cox_data["time"],
+                          "discharged": cox_data["discharged"]})
+    stratified = CoxPHFitter().fit(strat, "time", "discharged", strata=["service"])
+    fits = {
+        "death model": (models["died"], cox_data[[*models["died"].params_.index, "time", "died"]]),
+        "discharge model": (models["discharged"], cox_data[[*models["discharged"].params_.index, "time", "discharged"]]),
+        "discharge model stratified by ICU service": (stratified, strat),
+    }
+    rows = []
+    for name, (fit, frame) in fits.items():
+        tests = {scale: proportional_hazard_test(fit, frame, time_transform=scale).summary["p"] for scale in transforms}
+        for covariate in fit.params_.index:
+            rows.append({"model": name, "covariate": covariate,
+                         **{f"p ({scale})": tests[scale].loc[covariate] for scale in transforms}})
+    ph = pd.DataFrame(rows).set_index(["model", "covariate"])
+    ph["scales with p < 0.05"] = (ph < 0.05).sum(axis=1).astype(str) + " of 4"
+
+    beyond = strat["time"].gt(horizon)
+    early = strat.copy()
+    early.loc[beyond, "time"], early.loc[beyond, "discharged"] = horizon, False
+    late = strat.loc[beyond].copy()
+    late["time"] -= horizon
+    periods = []
+    for label, frame in ((f"days 0-{horizon}", early), (f"after day {horizon} (still in hospital)", late)):
+        row = CoxPHFitter().fit(frame, "time", "discharged", strata=["service"]).summary.loc["Age"]
+        periods.append({"period": label, "stays": len(frame), "discharges": int(frame["discharged"].sum()),
+                        "discharge HR per +10 years": np.exp(10 * row["coef"]),
+                        "lower 95%": np.exp(10 * row["coef lower 95%"]), "upper 95%": np.exp(10 * row["coef upper 95%"])})
+    age_by_period = pd.DataFrame(periods).set_index("period")
+
+    grid = np.arange(0, horizon + 1)
+    death_hazard = models["died"].predict_cumulative_hazard(xv, times=grid).to_numpy()
+    frame = pd.DataFrame({"Age": xv["Age"].to_numpy(), "service": _service_labels(xv)}, index=xv.index)
+    remedied = _cif_from_cumulative_hazards(death_hazard,
+                                            stratified.predict_cumulative_hazard(frame, times=grid).to_numpy())
+    check = _cif_from_cumulative_hazards(death_hazard,
+                                         models["discharged"].predict_cumulative_hazard(xv, times=grid).to_numpy())
+    reference = np.asarray(reference_cif)
+    outcome = (val["time_days"].le(horizon) & val["event_type"].eq(1)).to_numpy(dtype=float)
+    change = remedied - reference
+    summary = pd.Series({
+        "code check: recomputed original CIF equals Step 7 CIF": bool(np.allclose(check, reference, atol=1e-10)),
+        "mean absolute change (percentage points)": 100 * np.abs(change).mean(),
+        "largest absolute change (percentage points)": 100 * np.abs(change).max(),
+        "original Brier": np.mean((reference - outcome) ** 2), "stratified-discharge Brier": np.mean((remedied - outcome) ** 2),
+        "original AUROC": roc_auc_score(outcome, reference), "stratified-discharge AUROC": roc_auc_score(outcome, remedied),
+    }, name=f"Day {horizon}, validation stays")
+    return ph, age_by_period, summary, remedied
