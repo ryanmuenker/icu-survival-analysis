@@ -23,48 +23,27 @@
 
       <div class="workspace">
         <form id="settings" class="inputs" aria-label="Inputs" novalidate>
-          <label>Admissions per day
-            <input name="admissionsPerDay" type="number" min="0.5" max="200" step="any">
-          </label>
-          <div class="pair">
-            <label>Weekday min
-              <input name="seniorMinutesWeekday" type="number" min="0" max="1440" step="any">
-            </label>
-            <label>Weekend min
-              <input name="seniorMinutesWeekend" type="number" min="0" max="1440" step="any">
-            </label>
-          </div>
-          <label>Minutes per review
-            <input name="minutesPerReview" type="number" min="1" max="240" step="any">
-          </label>
-          <label>Review rule
+          <label>Admissions / day<input name="admissionsPerDay" type="number" min="0.5" max="200" step="any"></label>
+          <label>Weekday min<input name="seniorMinutesWeekday" type="number" min="0" max="1440" step="any"></label>
+          <label>Weekend min<input name="seniorMinutesWeekend" type="number" min="0" max="1440" step="any"></label>
+          <label>Min per review<input name="minutesPerReview" type="number" min="1" max="240" step="any"></label>
+          <label class="wide">Rule
             <select name="rule">
               <option value="capacity">Capacity cut-off</option>
-              <option value="threshold">Fixed risk threshold</option>
-              <option value="queue">Daily top-k queue</option>
+              <option value="threshold">Fixed threshold</option>
+              <option value="queue">Daily queue</option>
             </select>
           </label>
-          <label id="threshold-field">Risk threshold (%)
-            <input name="thresholdPercent" type="number" min="0.1" max="99" step="any">
-          </label>
+          <label id="threshold-field">Threshold %<input name="thresholdPercent" type="number" min="0.1" max="99" step="any"></label>
           <div class="group" data-modes="groups">
-            <label>Compare with (weekday minutes)
-              <input name="comparisonMinutes" type="number" min="0" max="1440" step="any">
-            </label>
+            <label>Compare at min<input name="comparisonMinutes" type="number" min="0" max="1440" step="any"></label>
           </div>
           <div class="group" data-modes="pilot">
-            <label>Stays of 48 h or more (%)
-              <input name="shareStaying48Hours" type="number" min="1" max="100" step="any">
-            </label>
-            <label>Early deaths to observe
-              <input name="pilotTargetDeaths" type="number" min="1" max="10000" step="1">
-            </label>
-            <label>Precision (± points)
-              <input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any">
-            </label>
+            <label>48 h+ stays %<input name="shareStaying48Hours" type="number" min="1" max="100" step="any"></label>
+            <label>Deaths to observe<input name="pilotTargetDeaths" type="number" min="1" max="10000" step="1"></label>
+            <label>Precision ± pts<input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any"></label>
           </div>
           <button type="button" class="reset" id="reset">Reset</button>
-          <p class="error" id="error-message" role="alert" hidden></p>
         </form>
 
         <section class="results" id="result-panel" aria-live="polite">
@@ -77,20 +56,18 @@
             <figure>
               <svg class="chart" id="desk-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Review slots a day" aria-valuemin="0"></svg>
               <div class="tip" id="desk-tip" hidden></div>
-              <figcaption id="desk-note"></figcaption>
             </figure>
           </div>
 
           <div data-modes="minutes">
             <dl class="stats">
-              <div><dt>Next 15 minutes</dt><dd id="minutes-gain"></dd></div>
-              <div><dt>Last 15 minutes</dt><dd id="minutes-last"></dd></div>
+              <div><dt>Next 15 min (per 1,000)</dt><dd id="minutes-gain"></dd></div>
+              <div><dt>Last 15 min (per 1,000)</dt><dd id="minutes-last"></dd></div>
               <div><dt>Reviews per extra death</dt><dd id="minutes-cost"></dd></div>
             </dl>
             <figure>
               <svg class="chart" id="minutes-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Protected weekday minutes" aria-valuemin="0" aria-valuemax="1440"></svg>
               <div class="tip" id="minutes-tip" hidden></div>
-              <figcaption>Numbers are early deaths reviewed per 1,000 stays. Click the curve to use that budget; weekend minutes move with weekday minutes.</figcaption>
             </figure>
           </div>
 
@@ -106,7 +83,6 @@
               </thead>
               <tbody id="groups-rows"></tbody>
             </table>
-            <p class="note">* Fewer than 10 validation deaths: too few to judge.</p>
           </div>
 
           <div data-modes="pilot">
@@ -116,8 +92,6 @@
             </dl>
             <p class="note" id="pilot-note"></p>
           </div>
-
-          <p class="caveat" id="caveat"></p>
         </section>
       </div>
     </main>
