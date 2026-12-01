@@ -311,7 +311,11 @@ def review_policy(y, risk, threshold):
 
 
 def capacity_cutoff(train_risk, capacity_per_100):
-    return float(np.quantile(np.asarray(train_risk, dtype=float), 1 - min(capacity_per_100, 100) / 100))
+    if capacity_per_100 >= 100:
+        return -np.inf
+    if capacity_per_100 <= 0:
+        return np.inf
+    return float(np.quantile(np.asarray(train_risk, dtype=float), 1 - capacity_per_100 / 100))
 
 
 def compare_scores(y, scores, training_rate, seed, draws=500):
@@ -432,8 +436,8 @@ def predict_scores(bundle, frame):
 
 
 RELEASE_DIR = Path(__file__).resolve().parent / "artifacts" / "final_release"
-_CODE_FILES = ("utils.py", "calibration_decisions.py", "survival_analysis.py", "horizon_models.py",
-               "forest_explanation.py", "icu_review.ipynb", "environment.yml")
+_CODE_FILES = ("utils.py", "calibration_decisions.py", "review_simulation.py", "survival_analysis.py",
+               "horizon_models.py", "forest_explanation.py", "icu_review.ipynb", "environment.yml")
 _SUPPORTED_CALIBRATION = ("none", "no recalibration")
 
 
@@ -649,10 +653,14 @@ def model_card_markdown(policy, tables, split="Test"):
         if metric in ("AUROC", "Average precision", "Brier", "Brier skill") and model in {policy["selected"], "Cox CIF",
                                                                                             "Training prevalence"}:
             lines.append(f"| {model} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to {row['upper95']:.3f}) |")
-    lines += ["", f"| Horizon | Metric (Cox CIF) | {split} estimate (95% CI) | Deaths |", "|---|---|---|---|"]
-    for (horizon, metric), row in tables["survival"].iterrows():
-        lines.append(f"| {horizon} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to {row['upper95']:.3f}) | "
-                     f"{int(row['events'])} |")
+    if "survival" in tables:
+        lines += ["", f"| Horizon | Metric (Cox CIF) | {split} estimate (95% CI) | Deaths |", "|---|---|---|---|"]
+        for (horizon, metric), row in tables["survival"].iterrows():
+            lines.append(f"| {horizon} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to "
+                         f"{row['upper95']:.3f}) | {int(row['events'])} |")
+    else:
+        lines += ["", "Survival master table: not part of this release. It cannot be added without reopening the "
+                      "held-out stays."]
     top = calibration.iloc[-1]
     lines += ["", f"Highest-risk bin ({top['n'] / n:.0%} of stays): {int(top['n'])} stays, {int(top['events'])} deaths; "
               f"mean predicted {top['predicted']:.1%} vs observed {top['observed']:.1%} "

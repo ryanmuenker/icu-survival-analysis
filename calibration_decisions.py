@@ -146,7 +146,7 @@ def threshold_table(y, risk, thresholds, capacity_per_100):
     rows = []
     for t in thresholds:
         m = policy_metrics(y, risk, t, t)
-        m["fits capacity"] = m["alerts per 100"] <= capacity_per_100
+        m["average demand within capacity"] = m["alerts per 100"] <= capacity_per_100
         m["beats review-all and review-none"] = m["net benefit"] > max(m["review all"], 0.0)
         rows.append(m)
     return pd.DataFrame(rows).drop(columns="trade-off").set_index("alert cutoff").rename_axis("threshold")
@@ -162,7 +162,7 @@ def capacity_rule(train_scores, val_scores, y_val, capacity_per_100, tradeoff, m
         cutoff = capacity_cutoff(train_scores[name], capacity_per_100)
         m = policy_metrics(y, val_scores[name], cutoff, tradeoff)
         m.update(model=name, **{"lift (PPV / prevalence)": m["PPV"] / prevalence,
-                                "fits capacity": m["alerts per 100"] <= capacity_per_100,
+                                "average demand within capacity": m["alerts per 100"] <= capacity_per_100,
                                 "beats review-all and review-none": m["net benefit"] > max(m["review all"], 0.0)})
         rows.append(m)
     odds, share = tradeoff / (1 - tradeoff), capacity_per_100 / 100
@@ -172,7 +172,8 @@ def capacity_rule(train_scores, val_scores, y_val, capacity_per_100, tradeoff, m
                  "missed events per 100": 100 * (1 - share) * prevalence, "PPV": prevalence, "sensitivity": share,
                  "net benefit": share * prevalence - odds * share * (1 - prevalence),
                  "review all": prevalence - odds * (1 - prevalence), "review none": 0.0,
-                 "lift (PPV / prevalence)": 1.0, "fits capacity": True, "beats review-all and review-none": np.nan})
+                 "lift (PPV / prevalence)": 1.0, "average demand within capacity": True,
+                 "beats review-all and review-none": np.nan})
     return pd.DataFrame(rows).set_index("model")
 
 
@@ -184,10 +185,11 @@ def capacity_sweep(train_risk, val_risk, y_val, capacities, tradeoff, admissions
         m = policy_metrics(y, val_risk, cutoff, tradeoff)
         reviews_per_day = m["alerts per 100"] / 100 * admissions_per_day
         rows.append({"capacity per 100": capacity, "cut-off": cutoff, "reviews per 100": m["alerts per 100"],
-                     "reviews per day": reviews_per_day, "senior minutes per day": reviews_per_day * minutes_per_review,
-                     "deaths flagged per 1,000": 10 * m["events found per 100"],
-                     "deaths missed per 1,000": 10 * m["missed events per 100"],
-                     "unnecessary reviews per 1,000": 10 * m["unnecessary reviews per 100"],
+                     "projected reviews per day": reviews_per_day,
+                     "projected senior minutes per day": reviews_per_day * minutes_per_review,
+                     "deaths flagged per 1,000 eligible stays": 10 * m["events found per 100"],
+                     "deaths missed per 1,000 eligible stays": 10 * m["missed events per 100"],
+                     "unnecessary reviews per 1,000 eligible stays": 10 * m["unnecessary reviews per 100"],
                      "net benefit": m["net benefit"], "review all": m["review all"],
                      "beats review-all and review-none": m["net benefit"] > max(m["review all"], 0.0)})
     return pd.DataFrame(rows).set_index("capacity per 100")
