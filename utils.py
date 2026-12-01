@@ -351,6 +351,44 @@ def subgroup_review(frame, risk, threshold):
                                        "sensitivity high95", "flag"])
 
 
+def subgroup_audit(frame, risk, alert_cutoff, seed, draws=500, min_events=10):
+    """Gender, age band and ICU service: size, deaths, calibration-in-the-large, workload and sensitivity at the
+    cut-off, and within-group AUROC with a bootstrap 95% CI where there are at least `min_events` deaths and
+    survivors. Groups below that are flagged as too small to judge; a gap is a prompt to investigate, not proof."""
+    y = frame.death_by_day7.to_numpy(dtype=int)
+    risk = np.asarray(risk, dtype=float)
+    unknown = frame[["CCU", "CSRU", "SICU"]].isna().all(axis=1)
+    service = np.select([unknown, frame.CCU.eq(1), frame.CSRU.eq(1), frame.SICU.eq(1)],
+                        ["Unknown", "CCU", "CSRU", "SICU"], default="MICU (reference)")
+    groupings = {"Recorded gender": frame.Gender.map({0: "Female", 1: "Male"}).fillna("Unknown").to_numpy(),
+                 "Age band": np.where(frame.Age < 65, "Age <65", "Age 65+"),
+                 "ICU service": service}
+    rng = np.random.default_rng(seed)
+    rows = []
+    for grouping, labels in groupings.items():
+        for name in sorted(pd.unique(labels)):
+            mask = labels == name
+            yy, rr = y[mask], risk[mask]
+            n, events = int(mask.sum()), int(yy.sum())
+            alerts = rr >= alert_cutoff
+            found = int((alerts & (yy == 1)).sum())
+            auc = low = high = np.nan
+            if events >= min_events and n - events >= min_events:
+                auc = roc_auc_score(yy, rr)
+                boot = [roc_auc_score(yy[i], rr[i]) for i in (rng.integers(n, size=n) for _ in range(draws))
+                        if 0 < yy[i].sum() < n]
+                low, high = np.quantile(boot, [0.025, 0.975])
+            observed_low, observed_high = _wilson(events, n)
+            sens_low, sens_high = _wilson(found, events) if events else (np.nan, np.nan)
+            rows.append({"grouping": grouping, "group": name, "n": n, "events": events, "mean predicted": rr.mean(),
+                         "observed": yy.mean(), "observed low95": observed_low, "observed high95": observed_high,
+                         "alerts per 100": 100 * alerts.mean(), "sensitivity": found / events if events else np.nan,
+                         "sensitivity low95": sens_low, "sensitivity high95": sens_high,
+                         "AUROC within group": auc, "AUROC low95": low, "AUROC high95": high,
+                         "flag": "too few events to judge" if events < min_events else "enough events to compare"})
+    return pd.DataFrame(rows).set_index(["grouping", "group"])
+
+
 def predict_scores(bundle, frame):
     x = model_features(frame)
     return pd.DataFrame({
@@ -392,7 +430,7 @@ def _evaluate(locked, frame):
         "metrics": compare_scores(y, scores, locked["training_rate"], SPLIT_SEED),
         "calibration": observed_risk_table(y, risk),
         "workload": pd.Series(policy_metrics(y, risk, cutoff, tradeoff), name="value").to_frame(),
-        "subgroups": subgroup_review(frame, risk, cutoff),
+        "subgroups": subgroup_audit(frame, risk, cutoff, SPLIT_SEED),
     }
 
 
@@ -538,7 +576,7 @@ def load_release(directory=RELEASE_DIR):
         for name in ("metrics", "calibration", "workload", "subgroups"):
             path = directory / f"{prefix}{name}.csv"
             if path.exists():
-                tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name == "metrics" else 0)
+                tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name in ("metrics", "subgroups") else 0)
     return policy, tables
 
 
@@ -582,10 +620,17 @@ def model_card_markdown(policy, tables, split="Test"):
               f"{workload['missed events per 100']:.2f} deaths missed; net benefit {workload['net benefit']:.4f} vs "
               f"review-all {workload['review all']:.4f} and review-none 0. Capacity assumption: "
               f"{policy['capacity_per_100']} per 100.", "",
-              "| Subgroup | n | Deaths | Predicted | Observed (95% CI) | Reviews per 100 | Sensitivity (95% CI) | Flag |",
-              "|---|---|---|---|---|---|---|---|"]
-    for _, r in subgroups.iterrows():
-        lines.append(f"| {r['group']} | {int(r['n'])} | {int(r['events'])} | {r['predicted']:.1%} | {r['observed']:.1%} "
-                     f"({r['observed low95']:.1%} to {r['observed high95']:.1%}) | {r['alerts per 100']:.1f} | "
-                     f"{r['sensitivity']:.2f} ({r['sensitivity low95']:.2f} to {r['sensitivity high95']:.2f}) | {r['flag']} |")
+              "| Grouping | Subgroup | n | Deaths | Predicted | Observed (95% CI) | Reviews per 100 | "
+              "Sensitivity (95% CI) | AUROC within group (95% CI) | Flag |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+
+    def interval(value, low, high, missing):
+        return missing if pd.isna(value) else f"{value:.2f} ({low:.2f} to {high:.2f})"
+
+    for (grouping, group), r in subgroups.iterrows():
+        sensitivity = interval(r["sensitivity"], r["sensitivity low95"], r["sensitivity high95"], "no deaths")
+        auroc = interval(r["AUROC within group"], r["AUROC low95"], r["AUROC high95"], "not estimated")
+        lines.append(f"| {grouping} | {group} | {int(r['n'])} | {int(r['events'])} | {r['mean predicted']:.1%} | "
+                     f"{r['observed']:.1%} ({r['observed low95']:.1%} to {r['observed high95']:.1%}) | "
+                     f"{r['alerts per 100']:.1f} | {sensitivity} | {auroc} | {r['flag']} |")
     return "\n".join(lines)
