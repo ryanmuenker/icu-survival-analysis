@@ -7,7 +7,6 @@
   const defaults = data.defaults;
   const form = document.getElementById("settings");
   const results = document.getElementById("result-panel");
-  const errorMessage = document.getElementById("error-message");
   const modeButtons = [...document.querySelectorAll("[data-mode]")];
   const deskSvg = document.getElementById("desk-chart");
   const minutesSvg = document.getElementById("minutes-chart");
@@ -15,18 +14,12 @@
   const minutesTip = document.getElementById("minutes-tip");
   const totalDeaths = pool.died.reduce((sum, value) => sum + value, 0);
   const prevalence = totalDeaths / pool.died.length;
-  const smallGroup = 10;
   const z = 1.959963984540054;
   const planningShare = 0.5;
   const maxSweepPoints = 20;
   const view = { width: 640, height: 280 };
   const frame = { left: 48, right: 628, top: 24, bottom: 236 };
   const cache = new Map();
-  const validationDeaths = {};
-  for (const [name, group] of Object.entries(pool.groups)) {
-    validationDeaths[name] = group.labels.map(() => 0);
-    group.codes.forEach((code, index) => { validationDeaths[name][code] += pool.died[index]; });
-  }
   let mode = "desk";
   let timer = null;
   let deskState = null;
@@ -71,15 +64,15 @@
 
   function read() {
     const values = { ...defaults, rule: form.elements.namedItem("rule").value };
-    const problems = [];
+    let valid = true;
     for (const input of form.querySelectorAll('input[type="number"]')) {
       const value = input.valueAsNumber;
       const invalid = !input.closest("[hidden]") && !(value >= Number(input.min) && value <= Number(input.max));
       input.setAttribute("aria-invalid", String(invalid));
-      if (invalid) problems.push(`${input.labels[0].textContent.replace(/\s+/g, " ").trim()}: enter ${input.min} to ${input.max}.`);
+      if (invalid) valid = false;
       values[input.name] = value;
     }
-    return { values, problems };
+    return { values, valid };
   }
 
   function slotsFor(values, minutes) {
@@ -141,18 +134,14 @@
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${className}"/>`;
   }
 
-  function slotsText(result) {
-    return result.weekdaySlots === result.weekendSlots
-      ? `${slotCount(result.weekdaySlots, "review slot")} a day`
-      : `${slotCount(result.weekdaySlots, "review slot")} on weekdays, ${result.weekendSlots} on weekends`;
-  }
-
-  function ruleText(values, result) {
-    if (values.rule === "queue") return "highest scores first";
-    if (values.rule === "threshold") return `threshold ${percent(result.cutoff, 1)} risk; flags beyond the slots go to usual care`;
-    if (result.cutoff === -Infinity) return "enough slots to flag everyone";
-    if (result.cutoff === Infinity) return "no slots, so nobody is flagged";
-    return `cut-off ${percent(result.cutoff, 2)} risk; flags beyond the slots go to usual care`;
+  function chartLabel(values, result) {
+    const slots = result.weekdaySlots === result.weekendSlots
+      ? slotCount(result.weekdaySlots, "slot")
+      : `${slotCount(result.weekdaySlots, "slot")} (${result.weekendSlots} weekends)`;
+    if (values.rule === "queue") return slots;
+    if (result.cutoff === -Infinity) return `${slots} · everyone flagged`;
+    if (result.cutoff === Infinity) return `${slots} · nobody flagged`;
+    return `${slots} · ${values.rule === "threshold" ? "threshold" : "cut-off"} ${percent(result.cutoff, values.rule === "threshold" ? 1 : 2)}`;
   }
 
   function renderDesk(values) {
@@ -161,7 +150,6 @@
     setText("desk-over", share(s["days with more flags than slots"]));
     setText("desk-found", number(found(result)));
     setText("desk-unnecessary", whole(s["unnecessary reviews per 1,000 stays"]));
-    setText("desk-note", `${slotsText(result)} · ${ruleText(values, result)}. Drag the dashed line to change the slots.`);
 
     const { left, right, top, bottom } = frame;
     const counts = [];
@@ -184,7 +172,9 @@
     });
     parts.push(line(left, bottom, right, bottom, "axis"), line(limit, top - 8, limit, bottom, "limit"),
       `<rect x="${limit - 5}" y="${top - 16}" width="10" height="16" rx="3" class="knob"/>`,
-      text(limit + 10, top - 4, slotCount(result.weekdaySlots, "slot"), "start", "label"),
+      limit > right - 220
+        ? text(limit - 10, top - 4, chartLabel(values, result), "end", "label")
+        : text(limit + 10, top - 4, chartLabel(values, result), "start", "label"),
       text((left + right) / 2, 274, "Flags per day", "middle"));
     deskSvg.innerHTML = parts.join("");
     deskSvg.setAttribute("aria-valuenow", String(result.weekdaySlots));
@@ -239,21 +229,20 @@
     const then = simulateAt(values, values.comparisonMinutes);
     setText("groups-now-head", `${values.seniorMinutesWeekday} min`);
     setText("groups-then-head", `${values.comparisonMinutes} min`);
-    const cells = (a, b, few) => {
+    const cells = (a, b) => {
       const change = b - a;
       return `<td>${share(a)}</td><td>${share(b)}</td>`
-        + `<td${!few && change < -0.005 ? ' class="drop"' : ""}>${Number.isFinite(change) ? `${signed(100 * change, 0)} pts` : "–"}</td>`;
+        + `<td${change < -0.005 ? ' class="drop"' : ""}>${Number.isFinite(change) ? `${signed(100 * change, 0)} pts` : "–"}</td>`;
     };
     const key = "share of deaths reviewed within 24 h";
-    const rows = [`<tr class="total"><th scope="row">All patients</th>${cells(now.summary[key], then.summary[key], false)}</tr>`];
+    const rows = [`<tr class="total"><th scope="row">All patients</th>${cells(now.summary[key], then.summary[key])}</tr>`];
     let grouping = null;
     now.byGroup.forEach((row, i) => {
       if (row.grouping !== grouping) {
         grouping = row.grouping;
         rows.push(`<tr class="section"><th colspan="4" scope="colgroup">${escapeHtml(grouping)}</th></tr>`);
       }
-      const few = validationDeaths[row.grouping][pool.groups[row.grouping].labels.indexOf(row.group)] < smallGroup;
-      rows.push(`<tr${few ? ' class="few"' : ""}><th scope="row">${escapeHtml(row.group)}${few ? "*" : ""}</th>${cells(row.share, then.byGroup[i].share, few)}</tr>`);
+      rows.push(`<tr><th scope="row">${escapeHtml(row.group)}</th>${cells(row.share, then.byGroup[i].share)}</tr>`);
     });
     $("groups-rows").innerHTML = rows.join("");
   }
@@ -271,24 +260,20 @@
     setText("pilot-days", `${whole(pilotDays)} days`);
     setText("pilot-deaths", whole(pilotDays * deathsPerDay));
     setText("pilot-note", reviewsNobody
-      ? `${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths. This schedule has no review slots, `
-        + "so nobody is reviewed and there is no share to estimate."
-      : `Longer of ${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths and ${whole(precisionDays)} days `
-        + `to measure the share reviewed to ±${number(values.pilotPrecisionPoints, 0)} points (${whole(deathsNeeded)} deaths, `
-        + `sized for a 50% share, the hardest case). Assumes ${number(eligiblePerDay)} eligible stays a day.`);
+      ? `No review slots · ${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths`
+      : `${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths · `
+        + `${whole(precisionDays)} days for ±${number(values.pilotPrecisionPoints, 0)} points`);
   }
 
   const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
 
   function update() {
     sync();
-    const { values, problems } = read();
-    errorMessage.hidden = problems.length === 0;
-    errorMessage.textContent = problems.join(" ");
-    results.classList.toggle("is-stale", problems.length > 0);
+    const { values, valid } = read();
+    results.classList.toggle("is-stale", !valid);
     hideDeskHover();
     hideMinutesHover();
-    if (problems.length) {
+    if (!valid) {
       deskState = null;
       minutesState = null;
       return;
@@ -434,8 +419,6 @@
     setWeekdayMinutes(minutesState.current + 15 * step);
   });
 
-  setText("caveat", `Projection from ${whole(pool.risk.length)} validation stays (${totalDeaths} early deaths) over `
-    + `${whole(defaults.days)} simulated days. Not clinically validated.`);
   form.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(update, 120);
