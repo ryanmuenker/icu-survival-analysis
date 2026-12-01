@@ -22,9 +22,9 @@ Select **Python (icu-review)**, leave `FINAL_RELEASE = False` in Step 2, then **
 | File | What to use it for |
 |---|---|
 | `icu_review.ipynb` | Main report. The 15 numbered headings follow the supplied assignment notebook. Outputs are cleared in the starter. |
-| `utils.py` | Verified download, cohort rules, admission feature allowlist, fixed split, two-cause risk calculation, evaluation and controlled final release. |
+| `utils.py` | Verified download, cohort rules, admission feature allowlist, fixed split, two-cause risk calculation, evaluation, the subgroup audit (gender, age band, ICU service) and the controlled final release. |
 | `survival_analysis.py`, `horizon_models.py`, `forest_explanation.py` | Development analyses for Steps 6–10: survival diagnostics, classifier tuning, and grouped forest explanations. No additional packages needed. |
-| `calibration_decisions.py` | Development analyses for Steps 10–13: intervals for the C-index and time-dependent AUC, calibration summaries and a cross-fitted recalibration check, threshold and capacity tables, decision curves for every candidate, and an extended subgroup audit (gender, age band, ICU service). Training and validation only. |
+| `calibration_decisions.py` | Development analyses for Steps 10–12: intervals for the C-index and time-dependent AUC, calibration summaries and a cross-fitted recalibration check, threshold and capacity tables, and decision curves for every candidate. Training and validation only. |
 | `MODEL_CARD.md` | One clinician-facing handoff, following the supplied eight-section template. Distinguishes planned use from demonstrated performance. |
 | [open_decisions.md](open_decisions.md) | Group meeting guide: choices to challenge, validation evidence, alternatives and a dated decision log for sign-off before the holdout. |
 | `data/` | Generated and ignored: checked source archive, `split_manifest.csv` (stay ID and split only) and its SHA-256 sidecar. No manual data download required. |

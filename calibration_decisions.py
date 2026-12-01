@@ -1,6 +1,5 @@
-"""Development analyses for Steps 10-13: uncertainty for the survival ranking metrics, calibration summaries,
-a cross-fitted recalibration check, threshold and capacity tables, decision curves for every candidate, and an
-extended subgroup audit.
+"""Development analyses for Steps 10-12: uncertainty for the survival ranking metrics, calibration summaries,
+a cross-fitted recalibration check, threshold and capacity tables, and decision curves for every candidate.
 
 Training and validation stays only. Nothing here reads the held-out stays.
 """
@@ -13,7 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
-from utils import _wilson, cox_death_risk, observed_risk_table, policy_metrics
+from utils import cox_death_risk, observed_risk_table, policy_metrics
 
 EPS = 1e-6  # scores of exactly 0 or 1 (possible for a tree leaf) are clipped before taking log-odds
 
@@ -222,41 +221,3 @@ def decision_curves(y, scores, grid, capacity_per_100, tradeoff, models=None):
     right.set(xlabel="Threshold", ylabel="Reviews requested per 100 stays", title="Workload at each threshold")
     right.legend(fontsize=8)
     return fig, net, load
-
-
-def subgroup_audit(frame, risk, alert_cutoff, seed, draws=500, min_events=10):
-    """Gender, age band and ICU service: size, deaths, calibration-in-the-large, workload and sensitivity at the
-    cut-off, and within-group AUROC with a bootstrap 95% CI where there are at least `min_events` deaths and
-    survivors. Groups below that are flagged as too small to judge; a gap is a prompt to investigate, not proof."""
-    y = frame.death_by_day7.to_numpy(dtype=int)
-    risk = np.asarray(risk, dtype=float)
-    unknown = frame[["CCU", "CSRU", "SICU"]].isna().all(axis=1)
-    service = np.select([unknown, frame.CCU.eq(1), frame.CSRU.eq(1), frame.SICU.eq(1)],
-                        ["Unknown", "CCU", "CSRU", "SICU"], default="MICU (reference)")
-    groupings = {"Recorded gender": frame.Gender.map({0: "Female", 1: "Male"}).fillna("Unknown").to_numpy(),
-                 "Age band": np.where(frame.Age < 65, "Age <65", "Age 65+"),
-                 "ICU service": service}
-    rng = np.random.default_rng(seed)
-    rows = []
-    for grouping, labels in groupings.items():
-        for name in sorted(pd.unique(labels)):
-            mask = labels == name
-            yy, rr = y[mask], risk[mask]
-            n, events = int(mask.sum()), int(yy.sum())
-            alerts = rr >= alert_cutoff
-            found = int((alerts & (yy == 1)).sum())
-            auc = low = high = np.nan
-            if events >= min_events and n - events >= min_events:
-                auc = roc_auc_score(yy, rr)
-                boot = [roc_auc_score(yy[i], rr[i]) for i in (rng.integers(n, size=n) for _ in range(draws))
-                        if 0 < yy[i].sum() < n]
-                low, high = np.quantile(boot, [0.025, 0.975])
-            observed_low, observed_high = _wilson(events, n)
-            sens_low, sens_high = _wilson(found, events) if events else (np.nan, np.nan)
-            rows.append({"grouping": grouping, "group": name, "n": n, "events": events, "mean predicted": rr.mean(),
-                         "observed": yy.mean(), "observed low95": observed_low, "observed high95": observed_high,
-                         "alerts per 100": 100 * alerts.mean(), "sensitivity": found / events if events else np.nan,
-                         "sensitivity low95": sens_low, "sensitivity high95": sens_high,
-                         "AUROC within group": auc, "AUROC low95": low, "AUROC high95": high,
-                         "flag": "too few events to judge" if events < min_events else "enough events to compare"})
-    return pd.DataFrame(rows).set_index(["grouping", "group"])

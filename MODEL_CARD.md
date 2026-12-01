@@ -35,7 +35,7 @@ Historical, de-identified [PhysioNet Challenge 2012 Set A](https://physionet.org
 
 ## 5. Fairness and subgroups
 
-Check age below 65 versus 65 and older, and recorded gender including unknown. State, by group, n, deaths, observed versus predicted risk, sensitivity with its interval, and reviews per 100. Flag fewer than 10 events as **too few to judge**; zero observed events does not prove safety. Investigate service mix and missingness before suggesting any policy change. No test subgroup claim yet. **Sources: Steps 13–14, `subgroups.csv`.**
+Check age below 65 versus 65 and older, recorded gender including unknown, and ICU service. State, by group, n, deaths, observed versus predicted risk, sensitivity with its interval, within-group AUROC where there are at least 10 deaths and 10 survivors, and reviews per 100. Flag fewer than 10 events as **too few to judge**; zero observed events does not prove safety. Investigate service mix and missingness before suggesting any policy change. No test subgroup claim yet. **Sources: Steps 13–14, `subgroups.csv`.**
 
 ## 6. Decision threshold and workload
 
