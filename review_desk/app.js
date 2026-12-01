@@ -1,316 +1,359 @@
-(function () {
+(() => {
+  "use strict";
+
   const data = globalThis.REVIEW_DESK_DATA;
   const sim = globalThis.ReviewDeskSimulator;
   const pool = data.validation;
   const defaults = data.defaults;
-  const prevalence = pool.died.reduce((sum, value) => sum + value, 0) / pool.died.length;
-  const forms = ["settings", "comparison-form", "pilot-form"].map((id) => document.getElementById(id));
-  const $ = (id) => document.getElementById(id);
+  const form = document.getElementById("settings");
+  const panel = document.getElementById("result-panel");
+  const errorMessage = document.getElementById("error-message");
+  const modeButtons = [...document.querySelectorAll("[data-mode]")];
+  const totalDeaths = pool.died.reduce((sum, value) => sum + value, 0);
+  const prevalence = totalDeaths / pool.died.length;
+  const smallGroup = 10;
+  const z = 1.959963984540054;
+  const titles = {
+    desk: "Ten simulated years",
+    minutes: "What the next 15 minutes buy",
+    groups: "Who loses when the budget shrinks",
+    pilot: "Silent pilot length",
+  };
+  const ruleHelp = {
+    capacity: "One cut-off sized to fill the slots on average. Overflow goes to usual care.",
+    threshold: "Flag everyone above a set risk. Overflow goes to usual care.",
+    queue: "Review the highest scores each day until the slots run out.",
+  };
+  const validationDeaths = {};
+  for (const [name, group] of Object.entries(pool.groups)) {
+    validationDeaths[name] = group.labels.map(() => 0);
+    group.codes.forEach((code, index) => { validationDeaths[name][code] += pool.died[index]; });
+  }
+  let mode = "desk";
+  let timer = null;
 
+  const $ = (id) => document.getElementById(id);
+  const setText = (id, text) => { $(id).textContent = text; };
+  const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const number = (value, digits = 1) => Number.isFinite(value)
     ? value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
     : "–";
   const percent = (value, digits = 0) => Number.isFinite(value) ? `${number(100 * value, digits)}%` : "–";
-  const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const share = (value) => {
+    if (!Number.isFinite(value)) return "–";
+    if (value > 0 && value < 0.005) return "<1%";
+    if (value < 1 && value > 0.995) return ">99%";
+    return percent(value);
+  };
+  const signed = (value, digits = 1) => {
+    if (!Number.isFinite(value)) return "–";
+    const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+    return `${sign}${number(Math.abs(value), digits)}`;
+  };
+  const found = (result) => result.summary["deaths reviewed within 24 h per 1,000 stays"];
+  const reviews = (result) => found(result) + result.summary["unnecessary reviews per 1,000 stays"];
 
   function fill() {
-    for (const form of forms) {
-      for (const element of form.elements) {
-        if (!(element.name in defaults)) continue;
-        if (element.type === "radio") element.checked = element.value === defaults[element.name];
-        else element.value = defaults[element.name];
-      }
+    for (const [name, value] of Object.entries(defaults)) {
+      const element = form.elements.namedItem(name);
+      if (element) element.value = value;
     }
   }
 
-  function field(name) {
-    for (const form of forms) {
-      const element = form.elements[name];
-      if (element) return element;
-    }
-    return null;
+  function sync() {
+    for (const node of document.querySelectorAll("[data-modes]")) node.hidden = node.dataset.modes !== mode;
+    for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+    const rule = form.elements.namedItem("rule").value;
+    $("threshold-field").hidden = rule !== "threshold";
+    setText("rule-help", ruleHelp[rule]);
+    setText("results-heading", titles[mode]);
   }
 
   function read() {
-    const values = {};
+    const values = { rule: form.elements.namedItem("rule").value };
     const problems = [];
-    for (const name of Object.keys(defaults)) {
-      const element = field(name);
-      if (!element) continue;
-      if (name === "rule") {
-        values.rule = element.value;
-        continue;
-      }
-      const input = element;
-      const value = Number(input.value);
-      const min = Number(input.min);
-      const max = Number(input.max);
-      if (input.value === "" || !Number.isFinite(value) || value < min || value > max) {
-        problems.push(`${input.closest("label").textContent.trim().replace(/\s+/g, " ")}: enter a number from ${min} to ${max}.`);
-      }
-      values[name] = value;
+    for (const input of form.querySelectorAll('input[type="number"]')) {
+      const value = input.valueAsNumber;
+      const invalid = !input.closest("[hidden]") && !(value >= Number(input.min) && value <= Number(input.max));
+      input.setAttribute("aria-invalid", String(invalid));
+      if (invalid) problems.push(`${input.labels[0].textContent.replace(/\s+/g, " ").trim()}: enter ${input.min} to ${input.max}.`);
+      values[input.name] = value;
     }
     return { values, problems };
   }
 
-  function slots(minutes, minutesPerReview) {
-    return Math.floor(minutes / minutesPerReview);
-  }
-
   function capacityPer100(values, weekdayMinutes, weekendMinutes) {
+    const slots = (minutes) => Math.floor(minutes / values.minutesPerReview);
     const factor = values.weekendAdmissionPercent / 100;
-    const averageSlots = (5 * slots(weekdayMinutes, values.minutesPerReview) + 2 * slots(weekendMinutes, values.minutesPerReview)) / 7;
+    const averageSlots = (5 * slots(weekdayMinutes) + 2 * slots(weekendMinutes)) / 7;
     const averageAdmissions = values.admissionsPerDay * (5 + 2 * factor) / 7;
     return Math.floor(100 * averageSlots / averageAdmissions);
   }
 
-  function run(values, weekdayMinutes) {
-    const weekendMinutes = Math.max(0, values.seniorMinutesWeekend + (weekdayMinutes - values.seniorMinutesWeekday));
-    const capacity = capacityPer100(values, weekdayMinutes, weekendMinutes);
-    let rule = "threshold";
-    let cutoff = values.thresholdPercent / 100;
-    if (values.rule === "capacity") cutoff = sim.capacityCutoff(data.trainingRisk, capacity);
-    if (values.rule === "queue") {
-      rule = "top-k";
-      cutoff = null;
-    }
-    const result = sim.simulate(pool, {
-      rule, cutoff,
-      admissionsPerDay: values.admissionsPerDay,
-      minutesPerReview: values.minutesPerReview,
-      seniorMinutesWeekday: weekdayMinutes,
-      seniorMinutesWeekend: weekendMinutes,
-      weekendAdmissionFactor: values.weekendAdmissionPercent / 100,
-      tradeoff: 1 / (1 + values.unnecessaryReviewsPerDeath),
-      days: defaults.days,
-      seed: defaults.seed,
-    });
-    return { ...result, capacity, cutoff, weekdayMinutes, weekendMinutes };
+  function runner(values) {
+    const cache = new Map();
+    return (weekdayMinutes) => {
+      if (cache.has(weekdayMinutes)) return cache.get(weekdayMinutes);
+      const weekendMinutes = Math.max(0, values.seniorMinutesWeekend + weekdayMinutes - values.seniorMinutesWeekday);
+      const capacity = capacityPer100(values, weekdayMinutes, weekendMinutes);
+      let rule = "threshold";
+      let cutoff = values.thresholdPercent / 100;
+      if (values.rule === "capacity") cutoff = sim.capacityCutoff(data.trainingRisk, capacity);
+      if (values.rule === "queue") {
+        rule = "top-k";
+        cutoff = null;
+      }
+      const result = {
+        ...sim.simulate(pool, {
+          rule,
+          cutoff,
+          admissionsPerDay: values.admissionsPerDay,
+          minutesPerReview: values.minutesPerReview,
+          seniorMinutesWeekday: weekdayMinutes,
+          seniorMinutesWeekend: weekendMinutes,
+          weekendAdmissionFactor: values.weekendAdmissionPercent / 100,
+          tradeoff: 1 / (1 + values.unnecessaryReviewsPerDeath),
+          days: defaults.days,
+          seed: defaults.seed,
+        }),
+        capacity,
+        cutoff,
+      };
+      cache.set(weekdayMinutes, result);
+      return result;
+    };
   }
 
-  function card(label, value, note, tone) {
-    return `<div class="kpi${tone ? ` ${tone}` : ""}"><p class="kpi-label">${escapeHtml(label)}</p>
-      <p class="kpi-value">${value}</p>${note ? `<p class="kpi-note">${escapeHtml(note)}</p>` : ""}</div>`;
+  function ruleText(values, result) {
+    if (values.rule === "queue") return `top ${result.weekdaySlots} each weekday, ${result.weekendSlots} each weekend day`;
+    if (values.rule === "threshold") return `flag at ${percent(result.cutoff, 1)} risk or more`;
+    if (result.cutoff === -Infinity) return "enough slots to flag everyone";
+    if (result.cutoff === Infinity) return "no slots, so nobody is flagged";
+    return `capacity ${result.capacity} per 100 admissions, cut-off ${percent(result.cutoff, 2)} risk`;
+  }
+  function status(title, detail, ok) {
+    $("status").classList.toggle("is-infeasible", !ok);
+    setText("status-title", title);
+    setText("status-detail", detail);
   }
 
-  function reviewsPer1000(summary) {
-    return summary["unnecessary reviews per 1,000 stays"] + summary["deaths reviewed within 24 h per 1,000 stays"];
+  function niceScale(max) {
+    if (!(max > 0)) return { step: 1, top: 1 };
+    const raw = max / 5;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw);
+    return { step, top: Math.ceil(max / step - 1e-9) * step };
   }
 
-  function renderDerived(values, current) {
-    const tradeoff = 1 / (1 + values.unnecessaryReviewsPerDeath);
-    $("tradeoff-note").textContent = `That is a ${percent(tradeoff, 1)} trade-off for net benefit. The notebook uses 5%, i.e. 19 unnecessary reviews (Vickers et al., 2016).`;
-    const parts = [`${current.weekdaySlots} review slots on a weekday and ${current.weekendSlots} on a weekend day`];
-    if (values.rule === "capacity") {
-      const cutoffText = current.cutoff === -Infinity ? "there are enough slots to flag everyone"
-        : current.cutoff === Infinity ? "there are no slots, so nobody is flagged"
-        : `the cut-off is a predicted risk of ${percent(current.cutoff, 2)}`;
-      parts.push(`capacity ${current.capacity} reviews per 100 admissions on average, so ${cutoffText}`);
-    } else if (values.rule === "threshold") {
-      parts.push(`flag every admission at or above ${percent(current.cutoff, 1)} predicted risk`);
-    } else {
-      parts.push("review the highest scores each day until the slots run out");
-    }
-    $("derived").textContent = `${parts.join("; ")}.`;
+  function text(x, y, content, anchor = "start") {
+    return `<text x="${x}" y="${y}" text-anchor="${anchor}">${escapeHtml(content)}</text>`;
   }
 
-  function renderDesk(current) {
-    const s = current.summary;
+  function line(x1, y1, x2, y2, className) {
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${className}"/>`;
+  }
+
+  const frame = { left: 64, right: 610, top: 30, bottom: 252 };
+
+  function renderDesk(values, at) {
+    const result = at(values.seniorMinutesWeekday);
+    const s = result.summary;
     const over = s["days with more flags than slots"];
-    const unreviewed = s["flags not reviewed within 24 h"];
-    const benefit = s["net benefit of reviews"];
-    const everyone = s["net benefit of reviewing everyone"];
-    $("kpis").innerHTML = [
-      card("Flags a day", number(s["flags per day"]), `against ${number(s["review slots per day"])} slots on average`),
-      card("Reviews a day", number(s["reviews per day"]), `${number(s["senior minutes used per day"], 0)} senior minutes used`),
-      card("Days with more flags than slots", percent(over), "these days overflow to usual care", over > 0.1 ? "warn" : ""),
-      card("Flags not reviewed within 24 h", percent(unreviewed), "counted as missed by this list", unreviewed > 0.1 ? "warn" : ""),
-      card("Early deaths reviewed within 24 h", `${number(s["deaths reviewed within 24 h per 1,000 stays"])} per 1,000`,
-        `${percent(s["share of deaths reviewed within 24 h"])} of ${number(s["deaths per 1,000 stays"])} early deaths`),
-      card("Unnecessary reviews", `${number(s["unnecessary reviews per 1,000 stays"], 0)} per 1,000`, "flagged patients who did not die by day 7"),
-      card("Net benefit of the reviews", number(benefit, 4), `reviewing everyone: ${number(everyone, 4)}; no one: 0`,
-        benefit > Math.max(everyone, 0) ? "good" : "warn"),
-    ].join("");
-    renderHistogram(current);
+    status(over > 0 ? `More flags than slots on ${share(over)} of days` : "Fits the slots every day",
+      `${result.weekdaySlots} slots on weekdays, ${result.weekendSlots} on weekends · ${ruleText(values, result)} · `
+        + `${share(s["flags not reviewed within 24 h"])} of flags not reviewed within 24 h.`,
+      over === 0);
+    setText("desk-reviews", number(s["reviews per day"]));
+    setText("desk-minutes", number(s["senior minutes used per day"], 0));
+    setText("desk-over", share(over));
+    setText("desk-found", `${number(found(result))} per 1,000`);
+    setText("desk-missed", `${number(s["deaths without an extra review per 1,000 stays"])} per 1,000`);
+    setText("desk-unnecessary", `${number(s["unnecessary reviews per 1,000 stays"], 0)} per 1,000`);
+    setText("desk-unreviewed", share(s["flags not reviewed within 24 h"]));
+    setText("desk-share", share(s["share of deaths reviewed within 24 h"]));
+    setText("desk-benefit", number(s["net benefit of reviews"], 4));
+    setText("desk-everyone", number(s["net benefit of reviewing everyone"], 4));
+    renderHistogram(result);
   }
 
-  function renderHistogram(current) {
+  function renderHistogram(result) {
+    const { left, right, top, bottom } = frame;
     const counts = [];
-    for (const flags of current.flagsPerDay) counts[flags] = (counts[flags] || 0) + 1;
-    const maxFlags = Math.max(counts.length - 1, current.weekdaySlots + 1);
-    const bars = Array.from({ length: maxFlags + 1 }, (_, k) => counts[k] || 0);
-    const width = 720;
-    const height = 240;
-    const left = 48;
-    const bottom = 36;
-    const top = 16;
-    const plotWidth = width - left - 16;
-    const plotHeight = height - top - bottom;
-    const tallest = Math.max(...bars, 1);
-    const step = plotWidth / bars.length;
-    const days = current.flagsPerDay.length;
-    const rects = bars.map((count, k) => {
-      const h = plotHeight * count / tallest;
-      const over = k > current.weekdaySlots;
-      return `<rect x="${left + k * step + 2}" y="${top + plotHeight - h}" width="${Math.max(step - 4, 1)}" height="${h}"
-        class="${over ? "bar over" : "bar"}"><title>${k} flags: ${count} days (${percent(count / days, 1)})</title></rect>`;
-    }).join("");
-    const labels = bars.map((_, k) => (bars.length <= 25 || k % 2 === 0)
-      ? `<text x="${left + k * step + step / 2}" y="${height - bottom + 16}" class="tick" text-anchor="middle">${k}</text>` : "").join("");
-    const slotX = left + (current.weekdaySlots + 1) * step;
-    $("histogram").innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="histogram-caption">
-      <line x1="${left}" y1="${top + plotHeight}" x2="${width - 16}" y2="${top + plotHeight}" class="axis"/>
-      ${rects}${labels}
-      <line x1="${slotX}" y1="${top}" x2="${slotX}" y2="${top + plotHeight}" class="limit"/>
-      <text x="${slotX + 6}" y="${top + 12}" class="limit-label">weekday slots: ${current.weekdaySlots}</text>
-      <text x="${left + plotWidth / 2}" y="${height - 4}" class="axis-label" text-anchor="middle">Flags on a day</text>
-      <text x="14" y="${top + plotHeight / 2}" class="axis-label" text-anchor="middle" transform="rotate(-90 14 ${top + plotHeight / 2})">Days</text>
-    </svg>`;
-    const overDays = bars.reduce((sum, count, k) => sum + (k > current.weekdaySlots ? count : 0), 0);
-    $("histogram-caption").textContent = `Days by number of flags. Bars to the right of the line (${percent(overDays / days)} of days) have more flags than weekday slots.`;
-  }
-
-  function sweep(values) {
-    const end = Math.max(180, values.seniorMinutesWeekday + 60);
-    const points = [];
-    for (let minutes = 0; minutes <= end; minutes += 15) points.push(minutes);
-    if (!points.includes(values.seniorMinutesWeekday)) points.push(values.seniorMinutesWeekday);
-    points.sort((a, b) => a - b);
-    return points.map((minutes) => ({ minutes, result: run(values, minutes) }));
-  }
-
-  function renderMinutes(values, rows) {
-    const width = 720;
-    const height = 260;
-    const left = 56;
-    const bottom = 40;
-    const top = 16;
-    const right = 16;
-    const plotWidth = width - left - right;
-    const plotHeight = height - top - bottom;
-    const xs = rows.map((row) => row.minutes);
-    const reviewed = rows.map((row) => row.result.summary["deaths reviewed within 24 h per 1,000 stays"]);
-    const total = rows[0].result.summary["deaths per 1,000 stays"];
-    const maxX = Math.max(...xs);
-    const maxY = Math.max(total, ...reviewed) * 1.05;
-    const x = (value) => left + plotWidth * value / maxX;
-    const y = (value) => top + plotHeight * (1 - value / maxY);
-    const path = rows.map((row, i) => `${i ? "L" : "M"}${x(row.minutes).toFixed(1)},${y(reviewed[i]).toFixed(1)}`).join(" ");
-    const current = rows.find((row) => row.minutes === values.seniorMinutesWeekday);
-    const ticks = xs.filter((value) => value % 30 === 0).map((value) =>
-      `<text x="${x(value)}" y="${height - bottom + 16}" class="tick" text-anchor="middle">${value}</text>`).join("");
-    const yTicks = [0, 0.25, 0.5, 0.75, 1].map((share) => {
-      const value = maxY * share;
-      return `<text x="${left - 8}" y="${y(value) + 4}" class="tick" text-anchor="end">${number(value, 0)}</text>
-        <line x1="${left}" y1="${y(value)}" x2="${width - right}" y2="${y(value)}" class="grid"/>`;
-    }).join("");
-    $("minutes-chart").innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img" aria-labelledby="minutes-caption">
-      ${yTicks}
-      <line x1="${left}" y1="${y(total)}" x2="${width - right}" y2="${y(total)}" class="limit"/>
-      <text x="${width - right}" y="${y(total) - 6}" class="limit-label" text-anchor="end">all early deaths: ${number(total)}</text>
-      <path d="${path}" class="line"/>
-      ${rows.map((row, i) => `<circle cx="${x(row.minutes)}" cy="${y(reviewed[i])}" r="${row === current ? 6 : 3.5}" class="${row === current ? "dot current" : "dot"}"><title>${row.minutes} min: ${number(reviewed[i])} per 1,000</title></circle>`).join("")}
-      ${ticks}
-      <text x="${left + plotWidth / 2}" y="${height - 4}" class="axis-label" text-anchor="middle">Protected senior minutes on a weekday</text>
-      <text x="16" y="${top + plotHeight / 2}" class="axis-label" text-anchor="middle" transform="rotate(-90 16 ${top + plotHeight / 2})">Early deaths reviewed per 1,000</text>
-    </svg>`;
-    $("minutes-caption").textContent = `Early deaths reviewed within 24 hours per 1,000 stays as protected time changes. The large dot is your current setting (${values.seniorMinutesWeekday} minutes).`;
-    const header = ["Weekday minutes", "Slots a day", "Reviews a day", "Days over slots", "Deaths reviewed per 1,000",
-      "Extra deaths per 1,000", "Extra reviews per extra death", "Net benefit"];
-    const body = rows.map((row, i) => {
-      const s = row.result.summary;
-      const previous = i ? rows[i - 1].result.summary : null;
-      const gain = previous ? s["deaths reviewed within 24 h per 1,000 stays"] - previous["deaths reviewed within 24 h per 1,000 stays"] : NaN;
-      const extraReviews = previous ? reviewsPer1000(s) - reviewsPer1000(previous) : NaN;
-      const perDeath = gain > 0 ? extraReviews / gain : NaN;
-      const cells = [row.minutes, number(s["review slots per day"]), number(s["reviews per day"]), percent(s["days with more flags than slots"]),
-        number(s["deaths reviewed within 24 h per 1,000 stays"]), previous ? number(gain) : "–", Number.isFinite(perDeath) ? number(perDeath) : "–",
-        number(s["net benefit of reviews"], 4)];
-      return `<tr${row === current ? ' class="current"' : ""}>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
-    }).join("");
-    $("minutes-table").innerHTML = `<caption>Each row adds senior time to the row above it.</caption>
-      <thead><tr>${header.map((cell) => `<th scope="col">${cell}</th>`).join("")}</tr></thead><tbody>${body}</tbody>`;
-  }
-
-  function renderWho(values, current) {
-    const comparison = run(values, values.comparisonMinutes);
-    const poolDeaths = {};
-    for (const [name, group] of Object.entries(pool.groups)) {
-      poolDeaths[name] = group.labels.map(() => 0);
-      group.codes.forEach((code, index) => { poolDeaths[name][code] += pool.died[index]; });
+    for (const flags of result.flagsPerDay) counts[flags] = (counts[flags] || 0) + 1;
+    const columns = Math.max(counts.length, result.weekdaySlots + 2);
+    const days = result.flagsPerDay.length;
+    const bars = Array.from({ length: columns }, (_, k) => (counts[k] || 0) / days);
+    const scale = niceScale(Math.max(...bars));
+    const step = (right - left) / columns;
+    const y = (fraction) => bottom - fraction / scale.top * (bottom - top);
+    const limit = left + (result.weekdaySlots + 1) * step;
+    const labelEvery = Math.ceil(columns / 16);
+    const parts = [`<rect x="${limit}" y="${top}" width="${right - limit}" height="${bottom - top}" class="chart-over-capacity"/>`];
+    for (let tick = 0; tick <= scale.top + 1e-9; tick += scale.step) {
+      parts.push(line(left, y(tick), right, y(tick), "chart-grid"), text(left - 10, y(tick) + 4, percent(tick), "end"));
     }
-    const rows = current.byGroup.map((row, i) => {
-      const other = comparison.byGroup[i];
-      const deaths = poolDeaths[row.grouping][pool.groups[row.grouping].labels.indexOf(row.group)];
-      const small = deaths < 10;
-      const change = other.share - row.share;
-      return `<tr${small ? ' class="muted"' : ""}><th scope="row">${escapeHtml(row.grouping)}</th><td>${escapeHtml(row.group)}</td>
-        <td>${deaths}${small ? " · too few to judge" : ""}</td><td>${percent(row.share)}</td><td>${percent(other.share)}</td>
-        <td class="${change < -0.05 ? "drop" : ""}">${Number.isFinite(change) ? `${change > 0 ? "+" : ""}${number(100 * change, 0)} pts` : "–"}</td></tr>`;
-    }).join("");
-    $("who-table").innerHTML = `<caption>Share of each group's early deaths reviewed within 24 hours.</caption>
-      <thead><tr><th scope="col">Grouping</th><th scope="col">Group</th><th scope="col">Deaths among validation stays</th>
-      <th scope="col">At ${values.seniorMinutesWeekday} min</th><th scope="col">At ${values.comparisonMinutes} min</th>
-      <th scope="col">Change</th></tr></thead><tbody>${rows}</tbody>`;
+    bars.forEach((fraction, k) => {
+      const height = bottom - y(fraction);
+      parts.push(`<rect x="${left + k * step + 1}" y="${bottom - height}" width="${Math.max(step - 2, 1)}" height="${height}" `
+        + `class="chart-bar${k > result.weekdaySlots ? " is-over" : ""}"><title>${k} flags: ${percent(fraction, 1)} of days</title></rect>`);
+      if (k % labelEvery === 0) parts.push(text(left + (k + 0.5) * step, bottom + 22, String(k), "middle"));
+    });
+    parts.push(line(left, top, left, bottom, "chart-axis"), line(left, bottom, right, bottom, "chart-axis"),
+      line(limit, top, limit, bottom, "chart-capacity"), text(left, 16, "Share of days"),
+      text((left + right) / 2, 290, "Flags on a day", "middle"));
+    $("desk-chart").innerHTML = parts.join("");
+    const overDays = bars.reduce((sum, fraction, k) => sum + (k > result.weekdaySlots ? fraction : 0), 0);
+    setText("desk-chart-description", `${result.weekdaySlots} weekday slots. ${percent(overDays, 1)} of simulated days have more flags than weekday slots.`);
   }
 
-  function renderPilot(values, current) {
-    const s = current.summary;
+  function renderMinutes(values, at) {
+    const current = values.seniorMinutesWeekday;
+    const end = Math.max(180, current + 60);
+    const points = new Set([current, current + 15]);
+    for (let minutes = 0; minutes <= end; minutes += 15) points.add(minutes);
+    const rows = [...points].sort((a, b) => a - b).map((minutes) => ({ minutes, result: at(minutes) }));
+    const now = at(current);
+    const next = at(current + 15);
+    const before = current >= 15 ? at(current - 15) : null;
+    const gain = found(next) - found(now);
+    const cost = gain > 0 ? (reviews(next) - reviews(now)) / gain : NaN;
+    const lastGain = before ? found(now) - found(before) : NaN;
+    status(gain > 0 ? `The next 15 minutes add ${number(gain)} early deaths reviewed per 1,000` : "The next 15 minutes add no early deaths reviewed",
+      `${current} → ${current + 15} weekday minutes: ${now.weekdaySlots} → ${next.weekdaySlots} weekday slots`
+        + `${Number.isFinite(cost) ? `, ${number(cost)} extra reviews per extra death found` : ""}. Weekend minutes move by the same amount.`,
+      gain > 0);
+    setText("minutes-gain", signed(gain));
+    setText("minutes-cost", number(cost));
+    setText("minutes-last", signed(lastGain));
+    renderMinutesChart(rows, current, now.summary["deaths per 1,000 stays"]);
+    $("minutes-rows").innerHTML = rows.map((row, i) => {
+      const s = row.result.summary;
+      const previous = i ? rows[i - 1].result : null;
+      const change = previous ? found(row.result) - found(previous) : NaN;
+      const perDeath = change > 0 ? (reviews(row.result) - reviews(previous)) / change : NaN;
+      const cells = [number(s["review slots per day"]), number(s["reviews per day"]), share(s["days with more flags than slots"]),
+        number(found(row.result)), signed(change), number(perDeath), number(s["net benefit of reviews"], 4)];
+      return `<tr${row.minutes === current ? ' class="selected-row"' : ""}><th scope="row">${row.minutes}</th>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
+    }).join("");
+  }
+
+  function renderMinutesChart(rows, current, total) {
+    const { left, right, top, bottom } = frame;
+    const maxX = rows[rows.length - 1].minutes;
+    const scale = niceScale(Math.max(total, ...rows.map((row) => found(row.result))));
+    const x = (minutes) => left + minutes / maxX * (right - left);
+    const y = (value) => bottom - value / scale.top * (bottom - top);
+    const parts = [];
+    for (let tick = 0; tick <= scale.top + 1e-9; tick += scale.step) {
+      parts.push(line(left, y(tick), right, y(tick), "chart-grid"), text(left - 10, y(tick) + 4, number(tick, 0), "end"));
+    }
+    const xStep = maxX <= 240 ? 30 : 60;
+    for (let tick = 0; tick <= maxX; tick += xStep) {
+      parts.push(line(x(tick), bottom, x(tick), bottom + 5, "chart-axis"), text(x(tick), bottom + 22, String(tick), "middle"));
+    }
+    parts.push(line(left, top, left, bottom, "chart-axis"), line(left, bottom, right, bottom, "chart-axis"),
+      line(left, y(total), right, y(total), "chart-target"),
+      `<polyline points="${rows.map((row) => `${x(row.minutes)},${y(found(row.result))}`).join(" ")}" class="chart-curve"/>`);
+    for (const row of rows) {
+      const selected = row.minutes === current;
+      parts.push(`<circle cx="${x(row.minutes)}" cy="${y(found(row.result))}" r="${selected ? 6 : 3}" class="${selected ? "chart-selected" : "chart-point"}">`
+        + `<title>${row.minutes} min: ${number(found(row.result))} per 1,000</title></circle>`);
+    }
+    parts.push(text(left, 16, "Early deaths reviewed per 1,000"), text((left + right) / 2, 290, "Protected weekday minutes", "middle"));
+    $("minutes-chart").innerHTML = parts.join("");
+    const selected = rows.find((row) => row.minutes === current);
+    setText("minutes-chart-description", `At ${current} weekday minutes, ${number(found(selected.result))} of ${number(total)} early deaths per 1,000 stays are reviewed within 24 hours.`);
+  }
+
+  function renderGroups(values, at) {
+    const now = at(values.seniorMinutesWeekday);
+    const then = at(values.comparisonMinutes);
+    const rows = now.byGroup.map((row, i) => {
+      const deaths = validationDeaths[row.grouping][pool.groups[row.grouping].labels.indexOf(row.group)];
+      return { ...row, other: then.byGroup[i].share, deaths, small: deaths < smallGroup, change: then.byGroup[i].share - row.share };
+    });
+    const judged = rows.filter((row) => !row.small && Number.isFinite(row.change));
+    const worst = judged.reduce((a, b) => (b.change < a.change ? b : a), judged[0]);
+    const nowLabel = `${values.seniorMinutesWeekday} min`;
+    const thenLabel = `${values.comparisonMinutes} min`;
+    if (worst && worst.change < 0) {
+      status(`${worst.group} loses most: ${share(worst.share)} → ${share(worst.other)} of early deaths reviewed`,
+        `${nowLabel} vs ${thenLabel} on weekdays. Grey rows have fewer than ${smallGroup} validation deaths and are too few to judge.`, false);
+    } else {
+      status(`No group loses at ${thenLabel}`, `${nowLabel} vs ${thenLabel} on weekdays. Grey rows have fewer than ${smallGroup} validation deaths and are too few to judge.`, true);
+    }
+    setText("groups-now-label", `Early deaths reviewed at ${nowLabel}`);
+    setText("groups-then-label", `At ${thenLabel}`);
+    setText("groups-now", share(now.summary["share of deaths reviewed within 24 h"]));
+    setText("groups-then", share(then.summary["share of deaths reviewed within 24 h"]));
+    setText("groups-now-head", `At ${nowLabel}`);
+    setText("groups-then-head", `At ${thenLabel}`);
+    $("groups-rows").innerHTML = rows.map((row) => `<tr${row.small ? ' class="muted-row"' : ""}>`
+      + `<th scope="row"><span class="row-group">${escapeHtml(row.grouping)}</span>${escapeHtml(row.group)}</th>`
+      + `<td>${row.deaths}${row.small ? " · too few" : ""}</td><td>${share(row.share)}</td><td>${share(row.other)}</td>`
+      + `<td${!row.small && row.change < -0.005 ? ' class="is-drop"' : ""}>${Number.isFinite(row.change) ? `${signed(100 * row.change, 0)} pts` : "–"}</td></tr>`).join("");
+  }
+
+  function renderPilot(values, at) {
+    const result = at(values.seniorMinutesWeekday);
+    const s = result.summary;
     const averageAdmissions = values.admissionsPerDay * (5 + 2 * values.weekendAdmissionPercent / 100) / 7;
     const eligiblePerDay = averageAdmissions * values.shareStaying48Hours / 100;
     const deathsPerDay = eligiblePerDay * prevalence;
     const p = s["share of deaths reviewed within 24 h"];
-    const h = values.pilotPrecisionPoints / 100;
-    const deathsForPrecision = Number.isFinite(p) ? Math.ceil(1.959963984540054 ** 2 * p * (1 - p) / (h * h)) : NaN;
-    const daysForTarget = Math.ceil(values.pilotTargetDeaths / deathsPerDay);
-    const daysForPrecision = Math.ceil(deathsForPrecision / deathsPerDay);
-    const pilotDays = Math.max(daysForTarget, Number.isFinite(daysForPrecision) ? daysForPrecision : 0);
-    const months = (days) => `${number(days / 30.44, 1)} months`;
-    $("pilot").innerHTML = [
-      card("Eligible stays a day", number(eligiblePerDay), `of ${number(averageAdmissions)} admissions`),
-      card("Early deaths a day among them", number(deathsPerDay, 2), `${percent(prevalence, 1)} of eligible stays (validation)`),
-      card(`Days to see ${values.pilotTargetDeaths} early deaths`, `${daysForTarget}`, months(daysForTarget)),
-      card(`Days for ±${values.pilotPrecisionPoints} points`, Number.isFinite(daysForPrecision) ? `${daysForPrecision}` : "–",
-        Number.isFinite(deathsForPrecision) ? `${deathsForPrecision} deaths at the projected ${percent(p)} reviewed` : "no deaths to estimate from"),
-      card("Expected days over slots in that pilot", `${Math.round(pilotDays * s["days with more flags than slots"])}`,
-        `of ${pilotDays} days; the pilot measures the real number`),
-    ].join("");
+    const halfWidth = values.pilotPrecisionPoints / 100;
+    const deathsNeeded = Number.isFinite(p) ? Math.ceil(z * z * p * (1 - p) / (halfWidth * halfWidth)) : NaN;
+    const targetDays = Math.ceil(values.pilotTargetDeaths / deathsPerDay);
+    const precisionDays = Number.isFinite(deathsNeeded) ? Math.ceil(deathsNeeded / deathsPerDay) : NaN;
+    const pilotDays = Math.max(targetDays, Number.isFinite(precisionDays) ? precisionDays : 0);
+    const months = number(pilotDays / 30.44, 1);
+    status(`Run the silent pilot for ${pilotDays.toLocaleString("en-US")} days (about ${months} months)`,
+      `The longer of ${targetDays.toLocaleString("en-US")} days to see ${values.pilotTargetDeaths} early deaths and `
+        + `${Number.isFinite(precisionDays) ? precisionDays.toLocaleString("en-US") : "–"} days to measure the share reviewed to ±${values.pilotPrecisionPoints} points.`,
+      pilotDays <= 365);
+    setText("pilot-days", `${pilotDays.toLocaleString("en-US")} days`);
+    setText("pilot-deaths", number(pilotDays * deathsPerDay, 0));
+    setText("pilot-eligible", `${number(eligiblePerDay)} of ${number(averageAdmissions)}`);
+    setText("pilot-rate", number(deathsPerDay, 2));
+    setText("pilot-target-label", `Days to see ${values.pilotTargetDeaths} early deaths`);
+    setText("pilot-target-days", targetDays.toLocaleString("en-US"));
+    setText("pilot-precision-label", `Days for ±${values.pilotPrecisionPoints} points`);
+    setText("pilot-precision-days", Number.isFinite(precisionDays) ? precisionDays.toLocaleString("en-US") : "–");
+    setText("pilot-share", share(p));
+    setText("pilot-needed", Number.isFinite(deathsNeeded) ? deathsNeeded.toLocaleString("en-US") : "–");
+    setText("pilot-over", Math.round(pilotDays * s["days with more flags than slots"]).toLocaleString("en-US"));
   }
 
-  function renderProvenance() {
-    $("provenance").innerHTML = `Data: ${pool.risk.length} validation stays (${pool.died.reduce((a, b) => a + b, 0)} early deaths),
-      split manifest SHA-256 <code>${data.provenance.splitSha256.slice(0, 12)}…</code>. Model: ${escapeHtml(data.provenance.model)},
-      day ${data.provenance.horizonDays}. Simulated ${defaults.days.toLocaleString("en-US")} days with seed ${defaults.seed}.
-      Regenerate with <code>python review_desk/export_data.py</code>.`;
-  }
+  const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
 
-  let timer = null;
   function update() {
+    sync();
     const { values, problems } = read();
-    const error = $("form-error");
-    if (problems.length) {
-      error.hidden = false;
-      error.textContent = problems.join(" ");
-      return;
-    }
-    error.hidden = true;
-    field("thresholdPercent").disabled = values.rule !== "threshold";
-    const current = run(values, values.seniorMinutesWeekday);
-    renderDerived(values, current);
-    renderDesk(current);
-    renderMinutes(values, sweep(values));
-    renderWho(values, current);
-    renderPilot(values, current);
+    errorMessage.hidden = problems.length === 0;
+    errorMessage.textContent = problems.join(" ");
+    panel.classList.toggle("is-stale", problems.length > 0);
+    if (problems.length) return;
+    setText("tradeoff-help", `= ${percent(1 / (1 + values.unnecessaryReviewsPerDeath), 1)} risk threshold for net benefit. Notebook: 19 (5%).`);
+    renderers[mode](values, runner(values));
   }
 
-  fill();
-  renderProvenance();
-  update();
-  for (const form of forms) {
-    form.addEventListener("input", () => {
-      clearTimeout(timer);
-      timer = setTimeout(update, 120);
+  setText("reference", `Validation · ${pool.risk.length.toLocaleString("en-US")} eligible stays · ${totalDeaths} early deaths (${percent(prevalence, 1)}) · `
+    + `${data.provenance.model.split(":")[0]}, day ${data.provenance.horizonDays} · ${defaults.days.toLocaleString("en-US")} simulated days, seed ${defaults.seed}`);
+  form.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(update, 120);
+  });
+  form.addEventListener("submit", (event) => event.preventDefault());
+  $("reset").addEventListener("click", () => {
+    fill();
+    update();
+  });
+  for (const button of modeButtons) {
+    button.addEventListener("click", () => {
+      mode = button.dataset.mode;
+      update();
     });
-    form.addEventListener("submit", (event) => event.preventDefault());
   }
+  fill();
+  update();
 })();
