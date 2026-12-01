@@ -75,7 +75,8 @@
               <div><dt>Unnecessary reviews per 1,000</dt><dd id="desk-unnecessary"></dd></div>
             </dl>
             <figure>
-              <svg class="chart" id="desk-chart" viewBox="0 0 640 280" role="img" aria-label="Share of days by number of flags, against the review slots"></svg>
+              <svg class="chart" id="desk-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Review slots a day" aria-valuemin="0"></svg>
+              <div class="tip" id="desk-tip" hidden></div>
               <figcaption id="desk-note"></figcaption>
             </figure>
           </div>
@@ -87,8 +88,9 @@
               <div><dt>Reviews per extra death</dt><dd id="minutes-cost"></dd></div>
             </dl>
             <figure>
-              <svg class="chart" id="minutes-chart" viewBox="0 0 640 280" role="img" aria-label="Early deaths reviewed per 1,000 stays by protected weekday minutes"></svg>
-              <figcaption>Change in early deaths reviewed per 1,000 stays. Weekend minutes move with weekday minutes.</figcaption>
+              <svg class="chart" id="minutes-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Protected weekday minutes" aria-valuemin="0" aria-valuemax="1440"></svg>
+              <div class="tip" id="minutes-tip" hidden></div>
+              <figcaption>Numbers are early deaths reviewed per 1,000 stays. Click the curve to use that budget; weekend minutes move with weekday minutes.</figcaption>
             </figure>
           </div>
 

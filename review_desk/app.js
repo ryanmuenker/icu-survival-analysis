@@ -9,11 +9,19 @@
   const results = document.getElementById("result-panel");
   const errorMessage = document.getElementById("error-message");
   const modeButtons = [...document.querySelectorAll("[data-mode]")];
+  const deskSvg = document.getElementById("desk-chart");
+  const minutesSvg = document.getElementById("minutes-chart");
+  const deskTip = document.getElementById("desk-tip");
+  const minutesTip = document.getElementById("minutes-tip");
   const totalDeaths = pool.died.reduce((sum, value) => sum + value, 0);
   const prevalence = totalDeaths / pool.died.length;
   const smallGroup = 10;
   const z = 1.959963984540054;
+  const planningShare = 0.5;
+  const maxSweepPoints = 20;
+  const view = { width: 640, height: 280 };
   const frame = { left: 48, right: 628, top: 24, bottom: 236 };
+  const cache = new Map();
   const validationDeaths = {};
   for (const [name, group] of Object.entries(pool.groups)) {
     validationDeaths[name] = group.labels.map(() => 0);
@@ -21,6 +29,9 @@
   }
   let mode = "desk";
   let timer = null;
+  let deskState = null;
+  let minutesState = null;
+  let dragging = false;
 
   const $ = (id) => document.getElementById(id);
   const setText = (id, text) => { $(id).textContent = text; };
@@ -43,6 +54,7 @@
   };
   const found = (result) => result.summary["deaths reviewed within 24 h per 1,000 stays"];
   const reviews = (result) => found(result) + result.summary["unnecessary reviews per 1,000 stays"];
+  const slotCount = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
   function fill() {
     for (const [name, value] of Object.entries(defaults)) {
@@ -70,28 +82,31 @@
     return { values, problems };
   }
 
-  function capacityPer100(values, weekdayMinutes, weekendMinutes) {
-    const slots = (minutes) => Math.floor(minutes / values.minutesPerReview);
-    const factor = values.weekendAdmissionPercent / 100;
-    const averageSlots = (5 * slots(weekdayMinutes) + 2 * slots(weekendMinutes)) / 7;
-    const averageAdmissions = values.admissionsPerDay * (5 + 2 * factor) / 7;
-    return Math.floor(100 * averageSlots / averageAdmissions);
+  function slotsFor(values, minutes) {
+    return Math.floor(minutes / values.minutesPerReview);
   }
 
-  function runner(values) {
-    const cache = new Map();
-    return (weekdayMinutes) => {
-      if (cache.has(weekdayMinutes)) return cache.get(weekdayMinutes);
-      const weekendMinutes = Math.max(0, values.seniorMinutesWeekend + weekdayMinutes - values.seniorMinutesWeekday);
-      const capacity = capacityPer100(values, weekdayMinutes, weekendMinutes);
-      let rule = "threshold";
-      let cutoff = values.thresholdPercent / 100;
-      if (values.rule === "capacity") cutoff = sim.capacityCutoff(data.trainingRisk, capacity);
-      if (values.rule === "queue") {
-        rule = "top-k";
-        cutoff = null;
-      }
-      const result = {
+  function capacityPer100(values, weekdayMinutes, weekendMinutes) {
+    const factor = values.weekendAdmissionPercent / 100;
+    const averageSlots = (5 * slotsFor(values, weekdayMinutes) + 2 * slotsFor(values, weekendMinutes)) / 7;
+    const averageAdmissions = values.admissionsPerDay * (5 + 2 * factor) / 7;
+    return 100 * averageSlots / averageAdmissions;
+  }
+
+  function simulateAt(values, weekdayMinutes) {
+    const weekendMinutes = Math.max(0, values.seniorMinutesWeekend + weekdayMinutes - values.seniorMinutesWeekday);
+    let rule = "threshold";
+    let cutoff = values.thresholdPercent / 100;
+    if (values.rule === "capacity") cutoff = sim.capacityCutoff(data.trainingRisk, capacityPer100(values, weekdayMinutes, weekendMinutes));
+    if (values.rule === "queue") {
+      rule = "top-k";
+      cutoff = null;
+    }
+    const key = [rule, cutoff, values.admissionsPerDay, values.minutesPerReview, weekdayMinutes, weekendMinutes,
+      values.weekendAdmissionPercent, values.unnecessaryReviewsPerDeath].join("|");
+    if (!cache.has(key)) {
+      if (cache.size >= 400) cache.clear();
+      cache.set(key, {
         ...sim.simulate(pool, {
           rule,
           cutoff,
@@ -105,10 +120,9 @@
           seed: defaults.seed,
         }),
         cutoff,
-      };
-      cache.set(weekdayMinutes, result);
-      return result;
-    };
+      });
+    }
+    return cache.get(key);
   }
 
   function niceScale(max) {
@@ -129,8 +143,8 @@
 
   function slotsText(result) {
     return result.weekdaySlots === result.weekendSlots
-      ? `${result.weekdaySlots} review slots a day`
-      : `${result.weekdaySlots} review slots on weekdays, ${result.weekendSlots} on weekends`;
+      ? `${slotCount(result.weekdaySlots, "review slot")} a day`
+      : `${slotCount(result.weekdaySlots, "review slot")} on weekdays, ${result.weekendSlots} on weekends`;
   }
 
   function ruleText(values, result) {
@@ -141,13 +155,13 @@
     return `cut-off ${percent(result.cutoff, 2)} risk; flags beyond the slots go to usual care`;
   }
 
-  function renderDesk(values, at) {
-    const result = at(values.seniorMinutesWeekday);
+  function renderDesk(values) {
+    const result = simulateAt(values, values.seniorMinutesWeekday);
     const s = result.summary;
     setText("desk-over", share(s["days with more flags than slots"]));
     setText("desk-found", number(found(result)));
     setText("desk-unnecessary", whole(s["unnecessary reviews per 1,000 stays"]));
-    setText("desk-note", `${slotsText(result)} · ${ruleText(values, result)}.`);
+    setText("desk-note", `${slotsText(result)} · ${ruleText(values, result)}. Drag the dashed line to change the slots.`);
 
     const { left, right, top, bottom } = frame;
     const counts = [];
@@ -165,27 +179,32 @@
     }
     bars.forEach((fraction, k) => {
       const height = bottom - y(fraction);
-      parts.push(`<rect x="${left + k * step + 2}" y="${bottom - height}" width="${Math.max(step - 4, 1)}" height="${height}" `
-        + `class="bar${k > result.weekdaySlots ? " over" : ""}"><title>${k} flags: ${percent(fraction, 1)} of days</title></rect>`);
+      parts.push(`<rect x="${left + k * step + 2}" y="${bottom - height}" width="${Math.max(step - 4, 1)}" height="${height}" class="bar${k > result.weekdaySlots ? " over" : ""}"/>`);
       if (k % labelEvery === 0) parts.push(text(left + (k + 0.5) * step, bottom + 20, String(k), "middle"));
     });
     parts.push(line(left, bottom, right, bottom, "axis"), line(limit, top - 8, limit, bottom, "limit"),
-      text(limit + 8, top + 4, `${result.weekdaySlots} slots`, "start", "label"),
+      `<rect x="${limit - 5}" y="${top - 16}" width="10" height="16" rx="3" class="knob"/>`,
+      text(limit + 10, top - 4, slotCount(result.weekdaySlots, "slot"), "start", "label"),
       text((left + right) / 2, 274, "Flags per day", "middle"));
-    $("desk-chart").innerHTML = parts.join("");
+    deskSvg.innerHTML = parts.join("");
+    deskSvg.setAttribute("aria-valuenow", String(result.weekdaySlots));
+    deskSvg.setAttribute("aria-valuetext", `${slotCount(result.weekdaySlots, "review slot")} on weekdays; ${share(s["days with more flags than slots"])} of days over capacity`);
+    deskState = { left, top, bottom, step, columns, bars, limit, y, slots: result.weekdaySlots, minutesPerReview: values.minutesPerReview };
   }
 
-  function renderMinutes(values, at) {
+  function renderMinutes(values) {
     const current = values.seniorMinutesWeekday;
     const end = Math.max(180, current + 60);
+    const step = Math.max(15, Math.ceil(end / maxSweepPoints / 15) * 15);
     const points = new Set([current, current + 15]);
-    for (let minutes = 0; minutes <= end; minutes += 15) points.add(minutes);
-    const rows = [...points].sort((a, b) => a - b).map((minutes) => ({ minutes, value: found(at(minutes)) }));
-    const now = at(current);
-    const next = at(current + 15);
+    if (current >= 15) points.add(current - 15);
+    for (let minutes = 0; minutes <= end; minutes += step) points.add(minutes);
+    const rows = [...points].sort((a, b) => a - b).map((minutes) => ({ minutes, value: found(simulateAt(values, minutes)) }));
+    const now = simulateAt(values, current);
+    const next = simulateAt(values, current + 15);
     const gain = found(next) - found(now);
     setText("minutes-gain", signed(gain));
-    setText("minutes-last", current >= 15 ? signed(found(now) - found(at(current - 15))) : "–");
+    setText("minutes-last", current >= 15 ? signed(found(now) - found(simulateAt(values, current - 15))) : "–");
     setText("minutes-cost", gain > 0 ? number((reviews(next) - reviews(now)) / gain) : "–");
 
     const { left, right, top, bottom } = frame;
@@ -198,23 +217,26 @@
     for (let tick = 0; tick <= scale.top + 1e-9; tick += scale.step) {
       parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, number(tick, 0), "end"));
     }
-    const xStep = maxX <= 240 ? 30 : 60;
+    const xStep = [30, 60, 120, 240, 480].find((s) => maxX / s <= 8);
     for (let tick = 0; tick <= maxX; tick += xStep) parts.push(text(x(tick), bottom + 20, String(tick), "middle"));
     parts.push(line(left, bottom, right, bottom, "axis"), line(left, y(total), right, y(total), "ceiling"),
       text(right, y(total) - 8, "All early deaths", "end"),
       `<polyline points="${rows.map((row) => `${x(row.minutes)},${y(row.value)}`).join(" ")}" class="curve"/>`);
     for (const row of rows) {
-      const selected = row.minutes === current;
-      parts.push(`<circle cx="${x(row.minutes)}" cy="${y(row.value)}" r="${selected ? 6 : 2.5}" class="${selected ? "current" : "point"}">`
-        + `<title>${row.minutes} min: ${number(row.value)} per 1,000</title></circle>`);
+      if (row.minutes !== current) parts.push(`<circle cx="${x(row.minutes)}" cy="${y(row.value)}" r="2.5" class="point"/>`);
     }
-    parts.push(text((left + right) / 2, 274, "Protected weekday minutes", "middle"));
-    $("minutes-chart").innerHTML = parts.join("");
+    parts.push(`<g class="guide" id="minutes-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
+      `<circle cx="${x(current)}" cy="${y(found(now))}" r="6" class="current"/>`,
+      text((left + right) / 2, 274, "Protected weekday minutes", "middle"));
+    minutesSvg.innerHTML = parts.join("");
+    minutesSvg.setAttribute("aria-valuenow", String(current));
+    minutesSvg.setAttribute("aria-valuetext", `${current} weekday minutes; ${number(found(now))} early deaths reviewed per 1,000`);
+    minutesState = { rows, x, y, current, currentValue: found(now) };
   }
 
-  function renderGroups(values, at) {
-    const now = at(values.seniorMinutesWeekday);
-    const then = at(values.comparisonMinutes);
+  function renderGroups(values) {
+    const now = simulateAt(values, values.seniorMinutesWeekday);
+    const then = simulateAt(values, values.comparisonMinutes);
     setText("groups-now-head", `${values.seniorMinutesWeekday} min`);
     setText("groups-then-head", `${values.comparisonMinutes} min`);
     const cells = (a, b, few) => {
@@ -236,22 +258,24 @@
     $("groups-rows").innerHTML = rows.join("");
   }
 
-  function renderPilot(values, at) {
-    const result = at(values.seniorMinutesWeekday);
+  function renderPilot(values) {
+    const reviewsNobody = slotsFor(values, values.seniorMinutesWeekday) === 0 && slotsFor(values, values.seniorMinutesWeekend) === 0;
     const averageAdmissions = values.admissionsPerDay * (5 + 2 * values.weekendAdmissionPercent / 100) / 7;
     const eligiblePerDay = averageAdmissions * values.shareStaying48Hours / 100;
     const deathsPerDay = eligiblePerDay * prevalence;
-    const p = result.summary["share of deaths reviewed within 24 h"];
     const halfWidth = values.pilotPrecisionPoints / 100;
-    const deathsNeeded = Number.isFinite(p) ? Math.ceil(z * z * p * (1 - p) / (halfWidth * halfWidth)) : NaN;
+    const deathsNeeded = reviewsNobody ? 0 : Math.ceil(z * z * planningShare * (1 - planningShare) / (halfWidth * halfWidth));
     const targetDays = Math.ceil(values.pilotTargetDeaths / deathsPerDay);
-    const precisionDays = Number.isFinite(deathsNeeded) ? Math.ceil(deathsNeeded / deathsPerDay) : NaN;
-    const pilotDays = Math.max(targetDays, Number.isFinite(precisionDays) ? precisionDays : 0);
+    const precisionDays = Math.ceil(deathsNeeded / deathsPerDay);
+    const pilotDays = Math.max(targetDays, precisionDays);
     setText("pilot-days", `${whole(pilotDays)} days`);
     setText("pilot-deaths", whole(pilotDays * deathsPerDay));
-    setText("pilot-note", `Longer of ${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths and `
-      + `${whole(precisionDays)} days to measure the share reviewed (${share(p)}) to ±${number(values.pilotPrecisionPoints, 0)} points, `
-      + `at ${number(eligiblePerDay)} eligible stays a day.`);
+    setText("pilot-note", reviewsNobody
+      ? `${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths. This schedule has no review slots, `
+        + "so nobody is reviewed and there is no share to estimate."
+      : `Longer of ${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths and ${whole(precisionDays)} days `
+        + `to measure the share reviewed to ±${number(values.pilotPrecisionPoints, 0)} points (${whole(deathsNeeded)} deaths, `
+        + `sized for a 50% share, the hardest case). Assumes ${number(eligiblePerDay)} eligible stays a day.`);
   }
 
   const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
@@ -262,9 +286,153 @@
     errorMessage.hidden = problems.length === 0;
     errorMessage.textContent = problems.join(" ");
     results.classList.toggle("is-stale", problems.length > 0);
-    if (problems.length) return;
-    renderers[mode](values, runner(values));
+    hideDeskHover();
+    hideMinutesHover();
+    if (problems.length) {
+      deskState = null;
+      minutesState = null;
+      return;
+    }
+    renderers[mode](values);
   }
+
+  function setWeekdayMinutes(minutes) {
+    const weekday = form.elements.namedItem("seniorMinutesWeekday");
+    const weekend = form.elements.namedItem("seniorMinutesWeekend");
+    const target = Math.min(Math.max(minutes, 0), Number(weekday.max));
+    const delta = target - weekday.valueAsNumber;
+    if (!delta) return;
+    weekday.value = target;
+    weekend.value = Math.min(Math.max(weekend.valueAsNumber + delta, 0), Number(weekend.max));
+    clearTimeout(timer);
+    update();
+  }
+
+  function toView(svg, event) {
+    const rect = svg.getBoundingClientRect();
+    const ratio = view.width / rect.width;
+    return { x: (event.clientX - rect.left) * ratio, y: (event.clientY - rect.top) * ratio };
+  }
+
+  function placeTip(tip, svg, x, y, html) {
+    const width = svg.getBoundingClientRect().width;
+    const ratio = width / view.width;
+    tip.innerHTML = html;
+    tip.hidden = false;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.min(Math.max(x * ratio, half), width - half)}px`;
+    tip.style.top = `${y * ratio}px`;
+  }
+
+  function hideDeskHover() {
+    deskTip.hidden = true;
+    deskSvg.classList.remove("is-hovering", "near-line");
+    for (const bar of deskSvg.querySelectorAll(".bar.active")) bar.classList.remove("active");
+  }
+
+  function nearLine(point) {
+    return Math.abs(point.x - deskState.limit) <= 10 && point.y >= frame.top - 18 && point.y <= frame.bottom;
+  }
+
+  function slotTip() {
+    placeTip(deskTip, deskSvg, deskState.limit, frame.top - 16, `<strong>${slotCount(deskState.slots, "slot")} a day</strong><br>Drag to change`);
+  }
+
+  function hoverDesk(event) {
+    if (!deskState) return;
+    const point = toView(deskSvg, event);
+    if (dragging) {
+      const slots = Math.min(Math.max(Math.round((point.x - deskState.left) / deskState.step) - 1, 0), deskState.columns - 1);
+      if (slots !== deskState.slots) setWeekdayMinutes(slots * deskState.minutesPerReview);
+      if (deskState) slotTip();
+      return;
+    }
+    hideDeskHover();
+    if (nearLine(point)) {
+      deskSvg.classList.add("near-line");
+      slotTip();
+      return;
+    }
+    const k = Math.floor((point.x - deskState.left) / deskState.step);
+    if (k < 0 || k >= deskState.columns || point.y < frame.top - 18 || point.y > frame.bottom + 26) return;
+    deskSvg.classList.add("is-hovering");
+    deskSvg.querySelectorAll(".bar")[k].classList.add("active");
+    const extra = k - deskState.slots;
+    placeTip(deskTip, deskSvg, deskState.left + (k + 0.5) * deskState.step, Math.min(deskState.y(deskState.bars[k]), frame.bottom - 4),
+      `<strong>${k} flags</strong> on ${percent(deskState.bars[k], 1)} of days<br>${extra > 0 ? `${extra} more than the slots` : "Within the slots"}`);
+  }
+
+  function endDrag(event) {
+    if (!dragging) return;
+    dragging = false;
+    deskSvg.classList.remove("dragging");
+    if (deskSvg.hasPointerCapture(event.pointerId)) deskSvg.releasePointerCapture(event.pointerId);
+  }
+
+  function hideMinutesHover() {
+    minutesTip.hidden = true;
+    const guide = document.getElementById("minutes-guide");
+    if (guide) guide.setAttribute("visibility", "hidden");
+  }
+
+  function nearestRow(x) {
+    return minutesState.rows.reduce((best, row) =>
+      (Math.abs(minutesState.x(row.minutes) - x) < Math.abs(minutesState.x(best.minutes) - x) ? row : best));
+  }
+
+  function hoverMinutes(event) {
+    if (!minutesState) return;
+    const row = nearestRow(toView(minutesSvg, event).x);
+    const gx = minutesState.x(row.minutes);
+    const gy = minutesState.y(row.value);
+    const guide = document.getElementById("minutes-guide");
+    const [rule, dot] = guide.children;
+    rule.setAttribute("x1", gx);
+    rule.setAttribute("x2", gx);
+    dot.setAttribute("cx", gx);
+    dot.setAttribute("cy", gy);
+    guide.setAttribute("visibility", "visible");
+    const detail = row.minutes === minutesState.current
+      ? "Current budget"
+      : `${signed(row.value - minutesState.currentValue)} vs now · click to use`;
+    placeTip(minutesTip, minutesSvg, gx, gy - 6, `<strong>${row.minutes} min</strong> · ${number(row.value)} per 1,000<br>${detail}`);
+  }
+
+  function arrowStep(event) {
+    return { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key] || 0;
+  }
+
+  deskSvg.addEventListener("pointerdown", (event) => {
+    if (!deskState || !nearLine(toView(deskSvg, event))) return;
+    dragging = true;
+    deskSvg.classList.add("dragging");
+    deskSvg.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  deskSvg.addEventListener("pointermove", hoverDesk);
+  deskSvg.addEventListener("pointerup", endDrag);
+  deskSvg.addEventListener("pointercancel", endDrag);
+  deskSvg.addEventListener("pointerleave", () => { if (!dragging) hideDeskHover(); });
+  deskSvg.addEventListener("keydown", (event) => {
+    const step = arrowStep(event);
+    if (!deskState || !step) return;
+    event.preventDefault();
+    setWeekdayMinutes(Math.max(deskState.slots + step, 0) * deskState.minutesPerReview);
+  });
+
+  minutesSvg.addEventListener("pointermove", hoverMinutes);
+  minutesSvg.addEventListener("pointerleave", hideMinutesHover);
+  minutesSvg.addEventListener("click", (event) => {
+    if (!minutesState) return;
+    setWeekdayMinutes(nearestRow(toView(minutesSvg, event).x).minutes);
+    hoverMinutes(event);
+  });
+  minutesSvg.addEventListener("keydown", (event) => {
+    const step = arrowStep(event);
+    if (!minutesState || !step) return;
+    event.preventDefault();
+    setWeekdayMinutes(minutesState.current + 15 * step);
+  });
 
   setText("caveat", `Projection from ${whole(pool.risk.length)} validation stays (${totalDeaths} early deaths) over `
     + `${whole(defaults.days)} simulated days. Not clinically validated.`);

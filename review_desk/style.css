@@ -52,9 +52,20 @@ h1 { margin: 0; padding-bottom: 14px; font-size: 1rem; font-weight: 600; letter-
 .stats dt { font-size: 0.8125rem; color: #666; }
 .stats dd { order: -1; margin: 0; font-size: 2.5rem; font-weight: 500; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 
-figure { margin: 0; }
+figure { position: relative; margin: 0; }
 figcaption, .note { margin: 14px 0 0; font-size: 0.8125rem; color: #666; }
-.chart { display: block; width: 100%; height: auto; }
+.chart { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; }
+.chart:focus-visible { outline: 2px solid #111; outline-offset: 6px; border-radius: 4px; }
+#desk-chart { touch-action: pan-y; }
+#desk-chart.near-line, #desk-chart.dragging { cursor: ew-resize; }
+#minutes-chart { cursor: pointer; }
+.chart.is-hovering .bar:not(.active) { opacity: 0.35; }
+.chart .bar.active { stroke: #111; stroke-width: 1.5; }
+.chart .knob { fill: #fff; stroke: #111; stroke-width: 1.5; }
+.chart .guide line { stroke: #111; stroke-width: 1; stroke-dasharray: 2 3; }
+.chart .guide circle { fill: #111; }
+.tip { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 8px)); padding: 6px 9px; border-radius: 5px; background: #111; color: #fff; font-size: 0.75rem; line-height: 1.45; white-space: nowrap; pointer-events: none; }
+.tip strong { font-weight: 600; }
 .chart text { fill: #999; font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart .label { fill: #111; }
 .chart .grid { stroke: #f2f2f2; }
