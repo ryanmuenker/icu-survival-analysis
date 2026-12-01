@@ -11,212 +11,111 @@
   </head>
   <body>
     <main class="page">
-      <header class="toolbar">
+      <header class="top">
         <h1>Riverbend review desk</h1>
-        <div class="mode-switch" role="group" aria-label="Tool mode">
+        <nav class="tabs" aria-label="Mode">
           <button type="button" data-mode="desk" aria-pressed="true">Review desk</button>
           <button type="button" data-mode="minutes" aria-pressed="false">Next 15 minutes</button>
           <button type="button" data-mode="groups" aria-pressed="false">Who loses</button>
           <button type="button" data-mode="pilot" aria-pressed="false">Silent pilot</button>
-        </div>
+        </nav>
       </header>
+
       <div class="workspace">
-        <section class="input-panel" aria-labelledby="inputs-heading">
-          <h2 id="inputs-heading">Inputs</h2>
-          <p class="field-help">Riverbend defaults. Results update as you type.</p>
-          <form id="settings" novalidate>
-            <div class="field">
-              <label for="admissions">ICU admissions <span class="label-detail">(per day)</span></label>
-              <input id="admissions" name="admissionsPerDay" type="number" min="0.5" max="200" step="any" aria-describedby="admissions-help">
-              <p class="field-help" id="admissions-help">BIDMC average, 2001–2007.</p>
-            </div>
-            <div class="field">
-              <label for="weekend-admissions">Weekend admissions <span class="label-detail">(% of weekday)</span></label>
-              <input id="weekend-admissions" name="weekendAdmissionPercent" type="number" min="0" max="300" step="any">
-            </div>
-            <div class="field">
-              <div class="constraints">
-                <div>
-                  <label for="weekday-minutes">Weekday min</label>
-                  <input id="weekday-minutes" name="seniorMinutesWeekday" type="number" min="0" max="1440" step="any" aria-describedby="minutes-help">
-                </div>
-                <div>
-                  <label for="weekend-minutes">Weekend min</label>
-                  <input id="weekend-minutes" name="seniorMinutesWeekend" type="number" min="0" max="1440" step="any" aria-describedby="minutes-help">
-                </div>
-              </div>
-              <p class="field-help" id="minutes-help">Protected senior minutes a day.</p>
-            </div>
-            <div class="field">
-              <label for="minutes-per-review">Minutes per review</label>
-              <input id="minutes-per-review" name="minutesPerReview" type="number" min="1" max="240" step="any" aria-describedby="review-help">
-              <p class="field-help" id="review-help">Chart read (median 9.2 min) plus time to act.</p>
-            </div>
-            <div class="field">
-              <label for="rule">Review rule</label>
-              <select id="rule" name="rule" aria-describedby="rule-help">
-                <option value="capacity">Capacity cut-off</option>
-                <option value="threshold">Fixed risk threshold</option>
-                <option value="queue">Daily top-k queue</option>
-              </select>
-              <p class="field-help" id="rule-help"></p>
-            </div>
-            <div class="field" id="threshold-field">
-              <label for="threshold">Risk threshold <span class="label-detail">(%)</span></label>
-              <input id="threshold" name="thresholdPercent" type="number" min="0.1" max="99" step="any">
-            </div>
-            <div class="field">
-              <label for="tradeoff">Unnecessary reviews worth one death found</label>
-              <input id="tradeoff" name="unnecessaryReviewsPerDeath" type="number" min="1" max="999" step="any" aria-describedby="tradeoff-help">
-              <p class="field-help" id="tradeoff-help"></p>
-            </div>
-            <div class="mode-fields" data-modes="groups">
-              <div class="field">
-                <label for="comparison">Compare with <span class="label-detail">(weekday min)</span></label>
-                <input id="comparison" name="comparisonMinutes" type="number" min="0" max="1440" step="any" aria-describedby="comparison-help">
-                <p class="field-help" id="comparison-help">Weekend minutes move by the same amount.</p>
-              </div>
-            </div>
-            <div class="mode-fields" data-modes="pilot">
-              <div class="field">
-                <label for="long-stays">Stays of 48 h or more <span class="label-detail">(%)</span></label>
-                <input id="long-stays" name="shareStaying48Hours" type="number" min="1" max="100" step="any" aria-describedby="long-stays-help">
-                <p class="field-help" id="long-stays-help">MIMIC-II median ICU stay: 2.2 days.</p>
-              </div>
-              <div class="field">
-                <label for="target-deaths">Early deaths to observe</label>
-                <input id="target-deaths" name="pilotTargetDeaths" type="number" min="1" max="10000" step="1">
-              </div>
-              <div class="field">
-                <label for="precision">Precision <span class="label-detail">(± points)</span></label>
-                <input id="precision" name="pilotPrecisionPoints" type="number" min="1" max="50" step="any" aria-describedby="precision-help">
-                <p class="field-help" id="precision-help">For the share of early deaths reviewed.</p>
-              </div>
-            </div>
-            <button type="button" class="secondary-button" id="reset">Reset to Riverbend defaults</button>
-            <div class="error-message" id="error-message" role="alert" hidden></div>
-          </form>
-          <noscript><p class="error-message">JavaScript is required. Enable it and reload this page.</p></noscript>
-        </section>
-
-        <section class="result-panel" id="result-panel" aria-labelledby="results-heading">
-          <div class="result-heading"><h2 id="results-heading">Ten simulated years</h2></div>
-          <div class="plan-status" id="status" aria-live="polite">
-            <p class="status-title" id="status-title"></p>
-            <p id="status-detail"></p>
+        <form id="settings" class="inputs" aria-label="Inputs" novalidate>
+          <label>Admissions per day
+            <input name="admissionsPerDay" type="number" min="0.5" max="200" step="any">
+          </label>
+          <div class="pair">
+            <label>Weekday min
+              <input name="seniorMinutesWeekday" type="number" min="0" max="1440" step="any">
+            </label>
+            <label>Weekend min
+              <input name="seniorMinutesWeekend" type="number" min="0" max="1440" step="any">
+            </label>
           </div>
+          <label>Minutes per review
+            <input name="minutesPerReview" type="number" min="1" max="240" step="any">
+          </label>
+          <label>Review rule
+            <select name="rule">
+              <option value="capacity">Capacity cut-off</option>
+              <option value="threshold">Fixed risk threshold</option>
+              <option value="queue">Daily top-k queue</option>
+            </select>
+          </label>
+          <label id="threshold-field">Risk threshold (%)
+            <input name="thresholdPercent" type="number" min="0.1" max="99" step="any">
+          </label>
+          <div class="group" data-modes="groups">
+            <label>Compare with (weekday minutes)
+              <input name="comparisonMinutes" type="number" min="0" max="1440" step="any">
+            </label>
+          </div>
+          <div class="group" data-modes="pilot">
+            <label>Stays of 48 h or more (%)
+              <input name="shareStaying48Hours" type="number" min="1" max="100" step="any">
+            </label>
+            <label>Early deaths to observe
+              <input name="pilotTargetDeaths" type="number" min="1" max="10000" step="1">
+            </label>
+            <label>Precision (± points)
+              <input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any">
+            </label>
+          </div>
+          <button type="button" class="reset" id="reset">Reset</button>
+          <p class="error" id="error-message" role="alert" hidden></p>
+        </form>
 
+        <section class="results" id="result-panel" aria-live="polite">
           <div data-modes="desk">
-            <dl class="primary-metrics">
-              <div class="metric-card"><dt>Reviews a day</dt><dd id="desk-reviews"></dd></div>
-              <div class="metric-card"><dt>Senior minutes used a day</dt><dd id="desk-minutes"></dd></div>
-              <div class="metric-card"><dt>Days over slots</dt><dd id="desk-over"></dd></div>
+            <dl class="stats">
+              <div><dt>Days over capacity</dt><dd id="desk-over"></dd></div>
+              <div><dt>Early deaths reviewed per 1,000</dt><dd id="desk-found"></dd></div>
+              <div><dt>Unnecessary reviews per 1,000</dt><dd id="desk-unnecessary"></dd></div>
             </dl>
-            <dl class="secondary-metrics">
-              <div><dt>Early deaths reviewed within 24 h</dt><dd id="desk-found"></dd></div>
-              <div><dt>Early deaths without a review</dt><dd id="desk-missed"></dd></div>
-              <div><dt>Unnecessary reviews</dt><dd id="desk-unnecessary"></dd></div>
-              <div><dt>Flags not reviewed within 24 h</dt><dd id="desk-unreviewed"></dd></div>
-            </dl>
-            <dl class="model-metrics">
-              <div><dt>Share of early deaths reviewed</dt><dd id="desk-share"></dd></div>
-              <div><dt>Net benefit</dt><dd id="desk-benefit"></dd></div>
-              <div><dt>Net benefit, review everyone</dt><dd id="desk-everyone"></dd></div>
-            </dl>
-            <figure class="tradeoff-chart" aria-labelledby="desk-chart-heading">
-              <h3 id="desk-chart-heading">Flags per day</h3>
-              <div class="chart-scroll" role="region" aria-label="Flags per day chart; scroll horizontally on small screens" tabindex="0">
-                <svg class="chart" id="desk-chart" viewBox="0 0 640 300" role="img" aria-labelledby="desk-chart-heading desk-chart-description"></svg>
-              </div>
-              <ul class="chart-legend" aria-label="Chart legend">
-                <li><span class="chart-key bar-key" aria-hidden="true"></span>Days within weekday slots</li>
-                <li><span class="chart-key bar-key over-key" aria-hidden="true"></span>Days over</li>
-                <li><span class="chart-key capacity-key" aria-hidden="true"></span>Weekday slots</li>
-              </ul>
-              <figcaption class="sr-only"><p id="desk-chart-description"></p></figcaption>
+            <figure>
+              <svg class="chart" id="desk-chart" viewBox="0 0 640 280" role="img" aria-label="Share of days by number of flags, against the review slots"></svg>
+              <figcaption id="desk-note"></figcaption>
             </figure>
           </div>
 
           <div data-modes="minutes">
-            <dl class="primary-metrics">
-              <div class="metric-card"><dt>Next 15 min: extra deaths reviewed per 1,000</dt><dd id="minutes-gain"></dd></div>
-              <div class="metric-card"><dt>Extra reviews per extra death</dt><dd id="minutes-cost"></dd></div>
-              <div class="metric-card"><dt>Last 15 min added</dt><dd id="minutes-last"></dd></div>
+            <dl class="stats">
+              <div><dt>Next 15 minutes</dt><dd id="minutes-gain"></dd></div>
+              <div><dt>Last 15 minutes</dt><dd id="minutes-last"></dd></div>
+              <div><dt>Reviews per extra death</dt><dd id="minutes-cost"></dd></div>
             </dl>
-            <figure class="tradeoff-chart" aria-labelledby="minutes-chart-heading">
-              <h3 id="minutes-chart-heading">Early deaths reviewed vs. protected minutes</h3>
-              <div class="chart-scroll" role="region" aria-label="Minutes chart; scroll horizontally on small screens" tabindex="0">
-                <svg class="chart" id="minutes-chart" viewBox="0 0 640 300" role="img" aria-labelledby="minutes-chart-heading minutes-chart-description"></svg>
-              </div>
-              <ul class="chart-legend" aria-label="Chart legend">
-                <li><span class="chart-key" aria-hidden="true"></span>Deaths reviewed per 1,000</li>
-                <li><span class="chart-key target-key" aria-hidden="true"></span>All early deaths</li>
-                <li><span class="chart-key selected-key" aria-hidden="true"></span>Your setting</li>
-              </ul>
-              <figcaption class="sr-only"><p id="minutes-chart-description"></p></figcaption>
+            <figure>
+              <svg class="chart" id="minutes-chart" viewBox="0 0 640 280" role="img" aria-label="Early deaths reviewed per 1,000 stays by protected weekday minutes"></svg>
+              <figcaption>Change in early deaths reviewed per 1,000 stays. Weekend minutes move with weekday minutes.</figcaption>
             </figure>
-            <div class="table-scroll" role="region" aria-label="Minutes table" tabindex="0">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Weekday min</th>
-                    <th scope="col">Slots</th>
-                    <th scope="col">Reviews a day</th>
-                    <th scope="col">Days over</th>
-                    <th scope="col">Deaths reviewed per 1,000</th>
-                    <th scope="col">Change</th>
-                    <th scope="col">Reviews per extra death</th>
-                    <th scope="col">Net benefit</th>
-                  </tr>
-                </thead>
-                <tbody id="minutes-rows"></tbody>
-              </table>
-            </div>
           </div>
 
           <div data-modes="groups">
-            <dl class="primary-metrics planner-metrics">
-              <div class="metric-card"><dt id="groups-now-label"></dt><dd id="groups-now"></dd></div>
-              <div class="metric-card"><dt id="groups-then-label"></dt><dd id="groups-then"></dd></div>
-            </dl>
-            <div class="table-scroll" role="region" aria-label="Groups table" tabindex="0">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Group</th>
-                    <th scope="col">Validation deaths</th>
-                    <th scope="col" id="groups-now-head"></th>
-                    <th scope="col" id="groups-then-head"></th>
-                    <th scope="col">Change</th>
-                  </tr>
-                </thead>
-                <tbody id="groups-rows"></tbody>
-              </table>
-            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Early deaths reviewed</th>
+                  <th scope="col" id="groups-now-head"></th>
+                  <th scope="col" id="groups-then-head"></th>
+                  <th scope="col">Change</th>
+                </tr>
+              </thead>
+              <tbody id="groups-rows"></tbody>
+            </table>
+            <p class="note">* Fewer than 10 validation deaths: too few to judge.</p>
           </div>
 
           <div data-modes="pilot">
-            <dl class="primary-metrics planner-metrics">
-              <div class="metric-card"><dt>Pilot length</dt><dd id="pilot-days"></dd></div>
-              <div class="metric-card"><dt>Early deaths observed</dt><dd id="pilot-deaths"></dd></div>
+            <dl class="stats">
+              <div><dt>Pilot length</dt><dd id="pilot-days"></dd></div>
+              <div><dt>Early deaths observed</dt><dd id="pilot-deaths"></dd></div>
             </dl>
-            <dl class="secondary-metrics">
-              <div><dt>Eligible stays a day</dt><dd id="pilot-eligible"></dd></div>
-              <div><dt>Early deaths a day among them</dt><dd id="pilot-rate"></dd></div>
-              <div><dt id="pilot-target-label"></dt><dd id="pilot-target-days"></dd></div>
-              <div><dt id="pilot-precision-label"></dt><dd id="pilot-precision-days"></dd></div>
-            </dl>
-            <dl class="model-metrics">
-              <div><dt>Projected share reviewed</dt><dd id="pilot-share"></dd></div>
-              <div><dt>Deaths for that precision</dt><dd id="pilot-needed"></dd></div>
-              <div><dt>Days over slots in pilot</dt><dd id="pilot-over"></dd></div>
-            </dl>
+            <p class="note" id="pilot-note"></p>
           </div>
 
-          <p class="reference" id="reference"></p>
-          <aside class="caveat" aria-label="Limitations">
-            <p>Projection from validation stays only—not clinically validated. Assumes independent arrivals and treats every admission like an eligible stay (first ICU stay of 48 h or more). No confidence intervals. A death reviewed is a death found, not prevented.</p>
-          </aside>
+          <p class="caveat" id="caveat"></p>
         </section>
       </div>
     </main>

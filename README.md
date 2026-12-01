@@ -34,12 +34,12 @@ Select **Python (icu-review)**, leave `FINAL_RELEASE = False` in Step 2, then **
 
 ## Riverbend Review Desk
 
-Open `review_desk/index.html` in any browser; no server, install or internet connection is needed. Inputs sit on the left (admissions a day, weekend admissions, protected senior minutes on weekdays and weekends, minutes per review, the review rule, and the trade-off as "unnecessary reviews worth one death found"); results update as you type. Four modes replay the 781 validation stays day by day:
+Open `review_desk/index.html` in any browser; no server, install or internet connection is needed. Inputs sit on the left (admissions a day, protected senior minutes on weekdays and weekends, minutes per review and the review rule) and results update as you type. Four modes replay the 781 validation stays day by day:
 
-1. **Review desk:** reviews and senior minutes a day, days with more flags than slots, early deaths reviewed, missed and unnecessary reviews per 1,000 stays, net benefit against reviewing everyone, and a chart of flags per day against the slots.
-2. **Next 15 minutes:** what the next and last 15 minutes of protected time add, the extra reviews per extra death found, and a curve and table from 0 to at least 180 minutes.
-3. **Who loses:** each age band's, ICU type's and gender's share of early deaths reviewed at your budget and at a smaller one; groups with fewer than 10 validation deaths are greyed out as too few to judge.
-4. **Silent pilot:** how long a silent pilot must run to observe a target number of early deaths or to measure the share reviewed to a chosen precision, and the days over capacity to expect meanwhile.
+1. **Review desk:** days over capacity, early deaths reviewed and unnecessary reviews per 1,000 stays, and a chart of flags per day against the review slots.
+2. **Next 15 minutes:** early deaths reviewed per 1,000 gained from the next and the last 15 minutes of protected time, the reviews needed per extra death, and the curve from 0 to at least 180 minutes.
+3. **Who loses:** each age band's, ICU type's and gender's share of early deaths reviewed at your budget and at a smaller one; groups with fewer than 10 validation deaths are marked too few to judge.
+4. **Silent pilot:** how long a silent pilot must run to observe a target number of early deaths and to measure the share reviewed to a chosen precision.
 
 The defaults reproduce the Step 12 simulation. `review_desk/simulator.js` uses the same random stream, Poisson draw, selection order and capacity cut-off as `review_simulation.py`; across 16 input combinations the two gave identical results. `review_desk/data.js` holds each validation stay's day-7 risk from the Cox CIF, day-7 outcome, age band, ICU type and recorded gender, plus the training risk scores used for capacity cut-offs; it contains nothing from the held-out test stays. Regenerate it with `python review_desk/export_data.py` in the pinned environment if the cohort, split or model changes. Results are projections that assume independent arrivals and treat every admission like an eligible validation stay; they rest on 42 validation deaths and carry no confidence intervals.
 
