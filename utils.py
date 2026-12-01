@@ -3,10 +3,12 @@ import gzip
 import hashlib
 import json
 import io
+import platform
+import subprocess
 from datetime import date
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 
 import joblib
@@ -280,16 +282,30 @@ def observed_risk_table(y, risk):
     return pd.DataFrame(rows, columns=["n", "events", "predicted", "observed", "lower95", "upper95"])
 
 
-def review_policy(y, risk, threshold):
+def policy_metrics(y, risk, alert_cutoff, tradeoff):
+    """Workload and net benefit when WHO is flagged (alert_cutoff) and HOW errors are weighed (tradeoff) differ.
+
+    A capacity rule flags everyone at or above a cut-off chosen for workload, but its net benefit must still be
+    judged at the trade-off the team agreed (odds = tradeoff / (1 - tradeoff)). With one number for both,
+    this is the classic decision-curve calculation.
+    """
     y = np.asarray(y, dtype=bool)
-    alert = np.asarray(risk) >= threshold
+    alert = np.asarray(risk) >= alert_cutoff
     tp, fp = np.mean(alert & y), np.mean(alert & ~y)
-    odds = threshold / (1-threshold)
+    odds = tradeoff / (1-tradeoff)
     return {
+        "alert cutoff": float(alert_cutoff), "trade-off": float(tradeoff),
         "alerts per 100": 100 * alert.mean(), "events found per 100": 100 * tp,
         "unnecessary reviews per 100": 100 * fp, "missed events per 100": 100 * np.mean(~alert & y),
+        "PPV": tp / alert.mean() if alert.any() else np.nan,
+        "sensitivity": tp / y.mean() if y.any() else np.nan,
         "net benefit": tp - odds * fp, "review all": y.mean() - odds * (1-y.mean()), "review none": 0.,
     }
+
+
+def review_policy(y, risk, threshold):
+    """The single-threshold view used in Step 12: the threshold is both the alert cut-off and the trade-off."""
+    return policy_metrics(y, risk, threshold, threshold)
 
 
 def compare_scores(y, scores, training_rate, seed, draws=500):
@@ -344,26 +360,232 @@ def predict_scores(bundle, frame):
     }, index=frame.index)
 
 
-def release_final(bundle, validation, validation_scores, manifest_sha256, directory):
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=False)
-    policy = {key: bundle[key] for key in ["selected", "threshold", "capacity_per_100", "horizon", "training_rate"]}
-    policy.update(date=date.today().isoformat(), split_sha256=manifest_sha256, data_sha256=DATA_SHA256,
-                  features=FEATURES, calibration="no recalibration", split_seed=SPLIT_SEED)
-    (directory / "policy.json").write_text(json.dumps(policy, indent=2) + "\n")
-    path = directory / "fitted.joblib"
+RELEASE_DIR = Path(__file__).resolve().parent / "artifacts" / "final_release"
+_CODE_FILES = ("utils.py", "calibration_decisions.py", "survival_analysis.py", "horizon_models.py",
+               "forest_explanation.py", "icu_review.ipynb", "environment.yml")
+_SUPPORTED_CALIBRATION = ("none", "no recalibration")
+
+
+def _rule(bundle):
+    """Alert cut-off and trade-off of a bundle; older bundles carry only one `threshold` for both."""
+    return bundle.get("alert_cutoff", bundle["threshold"]), bundle.get("tradeoff", bundle["threshold"])
+
+
+def _check_bundle(bundle):
+    missing = [key for key in ("cox", "preprocessor", "classifiers", "training_rate", "horizon", "selected",
+                               "threshold", "capacity_per_100") if key not in bundle]
+    if missing:
+        raise KeyError(f"The bundle is missing {missing}. Nothing was written.")
+    calibration = bundle.get("calibration", "none")
+    if calibration not in _SUPPORTED_CALIBRATION:
+        raise ValueError(f"Calibration '{calibration}' is recorded, but predict_scores does not apply it. Implement the "
+                         "correction inside predict_scores (so the reload check covers it) or set CALIBRATION = 'none'. "
+                         "Nothing was written.")
+
+
+def _evaluate(locked, frame):
+    """The four aggregate reports written by the release, for any evaluated frame (test, or validation in a dry run)."""
+    scores = predict_scores(locked, frame)
+    risk, y = scores[locked["selected"]], frame.death_by_day7
+    cutoff, tradeoff = _rule(locked)
+    return {
+        "metrics": compare_scores(y, scores, locked["training_rate"], SPLIT_SEED),
+        "calibration": observed_risk_table(y, risk),
+        "workload": pd.Series(policy_metrics(y, risk, cutoff, tradeoff), name="value").to_frame(),
+        "subgroups": subgroup_review(frame, risk, cutoff),
+    }
+
+
+def _software_record():
+    """Package versions, checksums of the code files and the git state at the moment of the release."""
+    import lifelines
+    import sklearn
+    here = Path(__file__).resolve().parent
+    versions = {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
+                "scikit-learn": sklearn.__version__, "lifelines": lifelines.__version__, "joblib": joblib.__version__}
+    code = {name: hashlib.sha256((here / name).read_bytes()).hexdigest() for name in _CODE_FILES if (here / name).exists()}
+
+    def git(*args):
+        try:
+            done = subprocess.run(["git", *args], cwd=here, capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit, status = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    return {"versions": versions, "platform": platform.platform(), "code_sha256": code,
+            "git_commit": commit or "unknown", "uncommitted_changes": None if status is None else bool(status)}
+
+
+def _policy(bundle, manifest_sha256, payload):
+    """The release record, built in memory and checked to be storable before anything is written."""
+    cutoff, tradeoff = _rule(bundle)
+    policy = {key: bundle[key] for key in ("selected", "capacity_per_100", "horizon", "training_rate")}
+    policy.update(example_threshold=bundle["threshold"], alert_cutoff=cutoff, tradeoff=tradeoff,
+                  rule=("single threshold (cut-off = trade-off)" if cutoff == tradeoff
+                        else "capacity rule (cut-off differs from trade-off)"),
+                  calibration=bundle.get("calibration", "none"), date=date.today().isoformat(),
+                  split_sha256=manifest_sha256, data_sha256=DATA_SHA256,
+                  fitted_sha256=hashlib.sha256(payload).hexdigest(), features=list(FEATURES), split_seed=SPLIT_SEED,
+                  **_software_record())
+    json.dumps(policy)  # raises here, before anything is written, if a value cannot be stored
+    return policy
+
+
+def _freeze(bundle, validation, validation_scores, workdir):
+    """Save the bundle, reload it and check it reproduces the validation scores; returns the saved bytes."""
+    path = Path(workdir) / "fitted.joblib"
     joblib.dump(bundle, path)
     locked = joblib.load(path)
     np.testing.assert_allclose(predict_scores(locked, validation), validation_scores)
-    test = load_final_test(manifest_sha256)
-    scores = predict_scores(locked, test)
-    risk, y = scores[locked["selected"]], test.death_by_day7
-    tables = {
-        "metrics": compare_scores(y, scores, locked["training_rate"], SPLIT_SEED),
-        "calibration": observed_risk_table(y, risk),
-        "workload": pd.Series(review_policy(y, risk, locked["threshold"]), name="value").to_frame(),
-        "subgroups": subgroup_review(test, risk, locked["threshold"]),
-    }
+    return locked, path.read_bytes()
+
+
+def _write(directory, policy, payload, tables, prefix):
+    (directory / "fitted.joblib").write_bytes(payload)
+    (directory / "policy.json").write_text(json.dumps(policy, indent=2) + "\n")
     for name, table in tables.items():
-        table.to_csv(directory / f"{name}.csv")
+        table.to_csv(directory / f"{prefix}{name}.csv")
+
+
+def verify_release(directory, validation, validation_scores):
+    """Check a finished release: the saved model matches its checksum and still reproduces today's validation scores."""
+    directory = Path(directory)
+    policy = json.loads((directory / "policy.json").read_text())
+    problems = []
+    if hashlib.sha256((directory / "fitted.joblib").read_bytes()).hexdigest() != policy.get("fitted_sha256"):
+        problems.append("fitted.joblib does not match the checksum recorded in policy.json")
+    frozen = predict_scores(joblib.load(directory / "fitted.joblib"), validation).to_numpy(dtype=float)
+    gap = float(np.max(np.abs(frozen - np.asarray(validation_scores, dtype=float))))
+    if gap > 1e-9:
+        problems.append(f"today's refitted models differ from the frozen ones (largest score difference {gap:.1e}); "
+                        "report the frozen release, not today's refit")
+    if problems:
+        return False, "WARNING: " + "; ".join(problems) + "."
+    return True, "Frozen release verified: checksum matches and the frozen models reproduce today's validation scores."
+
+
+def dry_run_release(bundle, validation, validation_scores, manifest_sha256=_MANIFEST_SHA256):
+    """Rehearse the whole release, and the readers used after it, on VALIDATION stays in a temporary folder.
+
+    The real release runs once, so a crash part-way through is costly. This runs the same checks, freeze, reload,
+    policy record and reports, writes them, reads them back with load_release, builds the side-by-side table and
+    the model-card text, verifies the saved model, and deletes everything. It never reads the held-out stays.
+    """
+    _check_bundle(bundle)
+    with TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        locked, payload = _freeze(bundle, validation, validation_scores, tmp)
+        policy = _policy(bundle, manifest_sha256, payload)
+        tables = _evaluate(locked, validation)
+        rehearsal = tmp / "final_release"
+        rehearsal.mkdir()
+        _write(rehearsal, policy, payload, tables, "validation_")
+        for name, table in tables.items():  # stand-ins for the test reports, so the readers can be exercised
+            table.to_csv(rehearsal / f"{name}.csv")
+        reread_policy, reread = load_release(rehearsal)
+        side_by_side(reread["validation_metrics"], reread["metrics"], quiet=True)
+        model_card_markdown(reread_policy, reread, split="Validation (rehearsal)")
+        verified, note = verify_release(rehearsal, validation, validation_scores)
+        if not verified:
+            raise AssertionError(note)
+    cutoff, tradeoff = _rule(bundle)
+    message = (f"Dry run passed on {len(validation)} validation stays: bundle saved ({len(payload) / 1e6:.1f} MB) and "
+               f"reloaded with identical scores; policy, reports, side-by-side table and model-card text all built and "
+               f"re-read (alert cut-off {cutoff:.4f}, trade-off {tradeoff:.4f}). No held-out stays were read.")
+    return {"message": message, "tables": tables, "policy": policy}
+
+
+def release_final(bundle, validation, validation_scores, manifest_sha256, directory=RELEASE_DIR):
+    """The single evaluation on the held-out stays.
+
+    Everything that can fail without the held-out stays happens first. The release is written to a staging folder
+    whose STATUS.txt says whether the held-out stays were opened, and is renamed to `directory` only when complete.
+    """
+    directory = Path(directory)
+    staging = directory.with_name(f".{directory.name}.staging")
+    if directory.exists():
+        raise FileExistsError(f"{directory} exists: the single release has already happened. Read it with load_release.")
+    if staging.exists():
+        status = (staging / "STATUS.txt").read_text().strip() if (staging / "STATUS.txt").exists() else "unknown"
+        raise FileExistsError(f"An interrupted release was found at {staging} ({status}). If it says the held-out stays "
+                              "were NOT opened, delete that folder and run again. If they WERE opened, do not retry: "
+                              "keep the folder and document the incident.")
+    _check_bundle(bundle)
+    with TemporaryDirectory() as tmp:
+        locked, payload = _freeze(bundle, validation, validation_scores, tmp)
+    policy = _policy(bundle, manifest_sha256, payload)
+    validation_tables = _evaluate(locked, validation)
+    staging.mkdir(parents=True)
+    (staging / "STATUS.txt").write_text(f"{date.today().isoformat()}: frozen, held-out stays NOT opened\n")
+    _write(staging, policy, payload, validation_tables, "validation_")
+    (staging / "STATUS.txt").write_text(f"{date.today().isoformat()}: held-out stays OPENED, reports not finished\n")
+    test = load_final_test(manifest_sha256)  # the only place that reads the held-out stays
+    tables = _evaluate(locked, test)
+    for name, table in tables.items():
+        table.to_csv(staging / f"{name}.csv")
+    (staging / "STATUS.txt").write_text(f"{date.today().isoformat()}: complete\n")
+    staging.rename(directory)
     return tables
+
+
+def load_release(directory=RELEASE_DIR):
+    """Read a finished release (policy and aggregate tables) without touching the held-out stays."""
+    directory = Path(directory)
+    policy = json.loads((directory / "policy.json").read_text())
+    tables = {}
+    for prefix in ("", "validation_"):
+        for name in ("metrics", "calibration", "workload", "subgroups"):
+            path = directory / f"{prefix}{name}.csv"
+            if path.exists():
+                tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name == "metrics" else 0)
+    return policy, tables
+
+
+def side_by_side(validation_metrics, test_metrics, metrics=("AUROC", "Average precision", "Brier", "Brier skill"),
+                 quiet=False):
+    """Validation and locked-test estimates with 95% intervals, one row per model and metric."""
+    def formatted(table):
+        table = table.loc[table.index.get_level_values("metric").isin(metrics)]
+        return table.apply(lambda r: f"{r['estimate']:.3f} ({r['lower95']:.3f} to {r['upper95']:.3f})", axis=1)
+
+    out = pd.concat({"validation": formatted(validation_metrics), "test": formatted(test_metrics)}, axis=1)
+    if not quiet:
+        sizes = {split: f"n={int(t['n'].iloc[0])}, events={int(t['events'].iloc[0])}"
+                 for split, t in (("validation", validation_metrics), ("test", test_metrics))}
+        print(f"Validation: {sizes['validation']} | Test: {sizes['test']}")
+    return out
+
+
+def model_card_markdown(policy, tables, split="Test"):
+    """Markdown snippets for MODEL_CARD.md sections 4-6, built only from the saved release reports."""
+    metrics, calibration = tables["metrics"], tables["calibration"]
+    workload, subgroups = tables["workload"]["value"], tables["subgroups"]
+    n, events = int(metrics["n"].iloc[0]), int(metrics["events"].iloc[0])
+    cutoff = policy.get("alert_cutoff", policy.get("example_threshold", policy.get("threshold")))
+    tradeoff = policy.get("tradeoff", cutoff)
+    rule = (f"alert cut-off and trade-off {cutoff:.3f}" if cutoff == tradeoff
+            else f"alert cut-off {cutoff:.3f}, judged at trade-off {tradeoff:.3f}")
+    lines = [f"{split} set: n = {n}, deaths by day {policy['horizon']} = {events} (prevalence {events / n:.1%}). "
+             f"Selected model: {policy['selected']}.", "",
+             f"| Model | Metric | {split} estimate (95% CI) |", "|---|---|---|"]
+    for (model, metric), row in metrics.iterrows():
+        if metric in ("AUROC", "Average precision", "Brier", "Brier skill") and model in {policy["selected"], "Cox CIF",
+                                                                                            "Training prevalence"}:
+            lines.append(f"| {model} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to {row['upper95']:.3f}) |")
+    top = calibration.iloc[-1]
+    lines += ["", f"Highest-risk bin ({top['n'] / n:.0%} of stays): {int(top['n'])} stays, {int(top['events'])} deaths; "
+              f"mean predicted {top['predicted']:.1%} vs observed {top['observed']:.1%} "
+              f"(95% CI {top['lower95']:.1%} to {top['upper95']:.1%}).", "",
+              f"Per 100 stays ({rule}): {workload['alerts per 100']:.1f} reviews, {workload['events found per 100']:.2f} "
+              f"deaths flagged, {workload['unnecessary reviews per 100']:.1f} unnecessary reviews, "
+              f"{workload['missed events per 100']:.2f} deaths missed; net benefit {workload['net benefit']:.4f} vs "
+              f"review-all {workload['review all']:.4f} and review-none 0. Capacity assumption: "
+              f"{policy['capacity_per_100']} per 100.", "",
+              "| Subgroup | n | Deaths | Predicted | Observed (95% CI) | Reviews per 100 | Sensitivity (95% CI) | Flag |",
+              "|---|---|---|---|---|---|---|---|"]
+    for _, r in subgroups.iterrows():
+        lines.append(f"| {r['group']} | {int(r['n'])} | {int(r['events'])} | {r['predicted']:.1%} | {r['observed']:.1%} "
+                     f"({r['observed low95']:.1%} to {r['observed high95']:.1%}) | {r['alerts per 100']:.1f} | "
+                     f"{r['sensitivity']:.2f} ({r['sensitivity low95']:.2f} to {r['sensitivity high95']:.2f}) | {r['flag']} |")
+    return "\n".join(lines)
