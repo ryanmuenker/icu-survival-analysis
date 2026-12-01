@@ -1,18 +1,17 @@
-"""Development analyses for Steps 10-12: uncertainty for the survival ranking metrics, calibration summaries,
-a cross-fitted recalibration check, threshold and capacity tables, and decision curves for every candidate.
+"""Development analyses for Steps 11-12: calibration summaries, a cross-fitted recalibration check, threshold and
+capacity tables, a capacity sweep in senior minutes per day, and decision curves for every candidate.
 
 Training and validation stays only. Nothing here reads the held-out stays.
 """
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from lifelines.utils import concordance_index
 from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 
-from utils import cox_death_risk, observed_risk_table, policy_metrics
+from utils import capacity_cutoff, observed_risk_table, policy_metrics
 
 EPS = 1e-6  # scores of exactly 0 or 1 (possible for a tree leaf) are clipped before taking log-odds
 
@@ -57,27 +56,6 @@ def _ece(y, p, bins=5):
     groups = pd.qcut(frame.p, bins, duplicates="drop") if frame.p.nunique() > 1 else np.zeros(len(frame))
     by_bin = frame.groupby(groups, observed=True)
     return float((by_bin.size() / len(frame) * (by_bin.y.mean() - by_bin.p.mean()).abs()).sum())
-
-
-def survival_ranking_uncertainty(models, xv, val, horizons, seed, draws=500):
-    """Bootstrap 95% intervals for the death model's validation C-index and the Cox CIF's cumulative/dynamic AUC."""
-    time = val.time_days.to_numpy(dtype=float)
-    died = val.event_type.eq(1).to_numpy()
-    partial = models["died"].predict_partial_hazard(xv).to_numpy()
-    cif = {h: cox_death_risk(models, xv, h) for h in horizons}
-
-    def measure(i):
-        out = {"C-index, death model (discharge censored)": concordance_index(time[i], -partial[i], died[i])}
-        for h in horizons:
-            case = died[i] & (time[i] <= h)
-            out[f"cumulative/dynamic AUC, day {h}"] = roc_auc_score(case, cif[h][i]) if 0 < case.sum() < len(i) else np.nan
-        return out
-
-    estimate = pd.Series(measure(np.arange(len(time))))
-    rng = np.random.default_rng(seed)
-    boot = pd.DataFrame([measure(rng.integers(len(time), size=len(time))) for _ in range(draws)])
-    return pd.DataFrame({"estimate": estimate, "lower95": boot.quantile(0.025), "upper95": boot.quantile(0.975),
-                         "n": len(time)})
 
 
 def calibration_summary(y, scores, seed, draws=500, models=None):
@@ -168,7 +146,7 @@ def threshold_table(y, risk, thresholds, capacity_per_100):
     rows = []
     for t in thresholds:
         m = policy_metrics(y, risk, t, t)
-        m["fits capacity"] = m["alerts per 100"] <= capacity_per_100
+        m["average demand within capacity"] = m["alerts per 100"] <= capacity_per_100
         m["beats review-all and review-none"] = m["net benefit"] > max(m["review all"], 0.0)
         rows.append(m)
     return pd.DataFrame(rows).drop(columns="trade-off").set_index("alert cutoff").rename_axis("threshold")
@@ -181,10 +159,10 @@ def capacity_rule(train_scores, val_scores, y_val, capacity_per_100, tradeoff, m
     prevalence = y.mean()
     rows = []
     for name in _candidates(val_scores, models):
-        cutoff = float(np.quantile(train_scores[name], 1 - capacity_per_100 / 100))
+        cutoff = capacity_cutoff(train_scores[name], capacity_per_100)
         m = policy_metrics(y, val_scores[name], cutoff, tradeoff)
         m.update(model=name, **{"lift (PPV / prevalence)": m["PPV"] / prevalence,
-                                "fits capacity": m["alerts per 100"] <= capacity_per_100,
+                                "average demand within capacity": m["alerts per 100"] <= capacity_per_100,
                                 "beats review-all and review-none": m["net benefit"] > max(m["review all"], 0.0)})
         rows.append(m)
     odds, share = tradeoff / (1 - tradeoff), capacity_per_100 / 100
@@ -194,8 +172,27 @@ def capacity_rule(train_scores, val_scores, y_val, capacity_per_100, tradeoff, m
                  "missed events per 100": 100 * (1 - share) * prevalence, "PPV": prevalence, "sensitivity": share,
                  "net benefit": share * prevalence - odds * share * (1 - prevalence),
                  "review all": prevalence - odds * (1 - prevalence), "review none": 0.0,
-                 "lift (PPV / prevalence)": 1.0, "fits capacity": True, "beats review-all and review-none": np.nan})
+                 "lift (PPV / prevalence)": 1.0, "average demand within capacity": True,
+                 "beats review-all and review-none": np.nan})
     return pd.DataFrame(rows).set_index("model")
+
+
+def capacity_sweep(train_risk, val_risk, y_val, capacities, tradeoff, admissions_per_day, minutes_per_review):
+    y = np.asarray(y_val, dtype=bool)
+    rows = []
+    for capacity in capacities:
+        cutoff = capacity_cutoff(train_risk, capacity)
+        m = policy_metrics(y, val_risk, cutoff, tradeoff)
+        reviews_per_day = m["alerts per 100"] / 100 * admissions_per_day
+        rows.append({"capacity per 100": capacity, "cut-off": cutoff, "reviews per 100": m["alerts per 100"],
+                     "projected reviews per day": reviews_per_day,
+                     "projected senior minutes per day": reviews_per_day * minutes_per_review,
+                     "deaths flagged per 1,000 eligible stays": 10 * m["events found per 100"],
+                     "deaths missed per 1,000 eligible stays": 10 * m["missed events per 100"],
+                     "unnecessary reviews per 1,000 eligible stays": 10 * m["unnecessary reviews per 100"],
+                     "net benefit": m["net benefit"], "review all": m["review all"],
+                     "beats review-all and review-none": m["net benefit"] > max(m["review all"], 0.0)})
+    return pd.DataFrame(rows).set_index("capacity per 100")
 
 
 def decision_curves(y, scores, grid, capacity_per_100, tradeoff, models=None):

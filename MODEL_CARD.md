@@ -1,6 +1,6 @@
 # Model card: an extra ICU chart review by day-7 in-hospital death risk
 
-**Decision today: do not use this score for live care.** This is a development workbook for a class. The example rule requested more reviews than the assumed staffing ceiling on validation (Step 12). The test set has not been evaluated. A final recommendation requires a locked evaluation and a cohort that matches the intended setting.
+**Decision today: do not use this score for live care.** This is a development workbook for a class, written for **Riverbend University Hospital**, a hypothetical hospital modelled on BIDMC, Boston. On validation, the 5% rule asked for more reviews than Riverbend's one protected senior hour a day allows; a capacity-limited list fits and is proposed for a silent pilot (Step 12). The test set has not been evaluated. A final recommendation requires a locked evaluation and a cohort that matches the intended setting.
 
 | Field | Development record |
 |---|---|
@@ -15,7 +15,7 @@ At ICU admission, the reference model estimates two rates: dying in hospital and
 
 ## 2. Intended use and human oversight
 
-The proposed user is the ICU clinical lead deciding whether an **additional senior chart review** merits further study. A clinician can override any suggestion; every patient continues to receive usual care. **Out of scope:** treatment orders, refusing a review or ICU bed, predicting deaths after discharge, pediatric care, and use in another unit or all new admissions without new validation. **Source: Step 1.**
+The proposed user is Riverbend's ICU clinical lead deciding whether an **additional senior chart review** merits further study. A clinician can override any suggestion; every patient continues to receive usual care. **Out of scope:** treatment orders, refusing a review or ICU bed, predicting deaths after discharge, pediatric care, and use in another unit or all new admissions without new validation. **Source: Step 1.**
 
 ## 3. Data, privacy and sampling
 
@@ -27,11 +27,11 @@ Historical, de-identified [PhysioNet Challenge 2012 Set A](https://physionet.org
 
 | Question for the lead | Evidence to carry into the final card |
 |---|---|
-| Are higher-risk stays ranked ahead of lower-risk stays? | AUROC and average precision alongside event prevalence; compare Cox, logistic and any added candidate. |
+| Are higher-risk stays ranked ahead of lower-risk stays? | AUROC and average precision alongside event prevalence; compare Cox, logistic and any added candidate. For Cox, the C-index over the stay and AUROC, AUPRC and Brier at days 7 and 30. |
 | Are probabilities closer to the truth than the average forecast? | Brier error and skill versus the training-average forecast. |
 | Do the highest scores overstate or understate risk? | Predicted versus observed risk in the top bin, n, events and observed-rate interval. |
 
-**Sources: Steps 10–11 for development; Step 14 `metrics.csv` and `calibration.csv` for final reporting.** Bootstrap intervals describe variation from resampling evaluated stays, not all uncertainty about new hospitals or refitting.
+**Sources: Steps 10–11 for development; Step 14 `metrics.csv`, `survival.csv` and `calibration.csv` for final reporting.** Bootstrap intervals describe variation from resampling evaluated stays, not all uncertainty about new hospitals or refitting.
 
 ## 5. Fairness and subgroups
 
@@ -39,7 +39,7 @@ Check age below 65 versus 65 and older, recorded gender including unknown, and I
 
 ## 6. Decision threshold and workload
 
-The teaching scenario compares a **5% risk trigger** with a separate ceiling of **10 additional reviews per 100 stays**. These are assumptions, not measured hospital constraints. The starter validation rule exceeds that ceiling. Before release agree the value of finding an event relative to an unnecessary review, and what overflow means. At the frozen threshold report reviews requested, events found, unnecessary reviews and missed events per 100, plus net benefit against reviewing everyone and no one. An event flagged is **not** a death prevented. **Sources: Steps 1, 12, 14; `workload.csv`.**
+Riverbend admits about 9.9 adults a day to its ICUs; with 15 minutes per extra review and one protected senior hour a day it can take **40 extra reviews per 100 admissions on average**. Admission volume and review time come from published data; the protected hour is an assumption the ICU lead must confirm. The proposed rule flags admissions at or above a cut-off set on training scores so that about 40 in 100 are flagged, and judges it at a **5% trade-off** (one early death found is worth up to 19 unnecessary reviews). On validation the 5% rule itself projected to about 78 senior minutes a day. The proposed list fits on average, not every day: in a Step 12 simulation of single days it overflows on about a third of days, and overflow goes to usual care. Before release agree what overflow means. At the frozen rule report reviews requested, events found, unnecessary reviews and missed events per 1,000 evaluated stays, the projected senior minutes a day, and net benefit against reviewing everyone and no one. An event flagged is **not** a death prevented. **Sources: Steps 1, 2, 12, 14; `workload.csv`.**
 
 ## 7. Limitations and risks
 
@@ -49,6 +49,6 @@ The source excluded ICU stays under 48 hours. That fact is unknown at admission,
 
 ## 8. Monitoring and maintenance
 
-If development warrants further study, seek approval for **silent** validation on consecutive local admissions with timestamps and patient linkage. A clinical lead and named model owner should track missing admission fields, service mix, day-7 death rate, calibration, missed events by group and reviews per 100. If workload exceeds the agreed ceiling, top-bin risks repeatedly disagree with observations, or a documentation change breaks predictor timing, pause the study and investigate before retraining. No automated recalibration or live alert rollout. **Sources: Steps 12–15.**
+If development warrants further study, seek approval for **silent** validation on consecutive local admissions with timestamps and patient linkage. A clinical lead and named model owner should track missing admission fields, service mix, day-7 death rate, calibration, missed events by group, flags a day, days with more flags than review slots, and flags that would not be reviewed within 24 hours. Compare the cut-off rule with a daily queue of the highest scores. If overflow exceeds what the lead accepts, top-bin risks repeatedly disagree with observations, or a documentation change breaks predictor timing, pause the study and investigate before retraining. No automated recalibration or live alert rollout. **Sources: Steps 12–15.**
 
 Structure adapted from the supplied course model card, based on Mitchell et al. (2019), Sendak et al. (2020) and the CHAI Applied Model Card (2024 draft).

@@ -14,6 +14,7 @@ from urllib.request import urlopen
 import joblib
 import numpy as np
 import pandas as pd
+from lifelines.utils import concordance_index
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, roc_auc_score
 
@@ -29,6 +30,7 @@ _HEADER_SHA256 = "b699ae38308a4c6e899d4467772f7a7ca3160170087a0887c120be0be0b35c
 SPLIT_SEED = 481207
 _MANIFEST_SHA256 = "bddc290755539a7f65f86df2d279311666144c7d54a039a12b6dc92aee4e30f8"
 HORIZON_DAYS = 7
+REPORT_HORIZONS = (HORIZON_DAYS, 30)
 FEATURES = ("Age", "CCU", "CSRU", "SICU")
 
 
@@ -308,6 +310,14 @@ def review_policy(y, risk, threshold):
     return policy_metrics(y, risk, threshold, threshold)
 
 
+def capacity_cutoff(train_risk, capacity_per_100):
+    if capacity_per_100 >= 100:
+        return -np.inf
+    if capacity_per_100 <= 0:
+        return np.inf
+    return float(np.quantile(np.asarray(train_risk, dtype=float), 1 - capacity_per_100 / 100))
+
+
 def compare_scores(y, scores, training_rate, seed, draws=500):
     y, predictions = np.asarray(y), scores.to_numpy()
     reference = scores.columns.get_loc("Cox CIF")
@@ -332,6 +342,33 @@ def compare_scores(y, scores, training_rate, seed, draws=500):
     index = pd.MultiIndex.from_product([scores.columns, metrics], names=["model", "metric"])
     return pd.DataFrame({"estimate": estimate.ravel(), "lower95": lower.ravel(), "upper95": upper.ravel(),
                          "n": len(y), "events": y.sum(), "prevalence": y.mean()}, index=index)
+
+
+def survival_metrics(models, features, frame, horizons, seed, draws=500):
+    time = frame.time_days.to_numpy(dtype=float)
+    died = frame.event_type.eq(1).to_numpy()
+    partial = models["died"].predict_partial_hazard(features).to_numpy()
+    risk = {h: cox_death_risk(models, features, h) for h in horizons}
+
+    def measure(i):
+        out = {("Whole stay", "C-index (death model)"): concordance_index(time[i], -partial[i], died[i])}
+        for h in horizons:
+            case = died[i] & (time[i] <= h)
+            mixed = 0 < case.sum() < len(i)
+            out[(f"Day {h}", "AUROC")] = roc_auc_score(case, risk[h][i]) if mixed else np.nan
+            out[(f"Day {h}", "AUPRC")] = average_precision_score(case, risk[h][i]) if mixed else np.nan
+            out[(f"Day {h}", "Brier")] = float(np.mean((risk[h][i] - case) ** 2))
+        return out
+
+    estimate = pd.Series(measure(np.arange(len(time))))
+    rng = np.random.default_rng(seed)
+    boot = pd.DataFrame([measure(rng.integers(len(time), size=len(time))) for _ in range(draws)])
+    table = pd.DataFrame({"estimate": estimate, "lower95": boot.quantile(0.025), "upper95": boot.quantile(0.975)})
+    table.index.names = ["horizon", "metric"]
+    events = {f"Day {h}": int((died & (time <= h)).sum()) for h in horizons}
+    table["n"] = len(time)
+    table["events"] = [events.get(horizon, int(died.sum())) for horizon in table.index.get_level_values("horizon")]
+    return table
 
 
 def subgroup_review(frame, risk, threshold):
@@ -399,8 +436,8 @@ def predict_scores(bundle, frame):
 
 
 RELEASE_DIR = Path(__file__).resolve().parent / "artifacts" / "final_release"
-_CODE_FILES = ("utils.py", "calibration_decisions.py", "survival_analysis.py", "horizon_models.py",
-               "forest_explanation.py", "icu_review.ipynb", "environment.yml")
+_CODE_FILES = ("utils.py", "calibration_decisions.py", "review_simulation.py", "survival_analysis.py",
+               "horizon_models.py", "forest_explanation.py", "icu_review.ipynb", "environment.yml")
 _SUPPORTED_CALIBRATION = ("none", "no recalibration")
 
 
@@ -422,7 +459,7 @@ def _check_bundle(bundle):
 
 
 def _evaluate(locked, frame):
-    """The four aggregate reports written by the release, for any evaluated frame (test, or validation in a dry run)."""
+    """The aggregate reports written by the release, for any evaluated frame (test, or validation in a dry run)."""
     scores = predict_scores(locked, frame)
     risk, y = scores[locked["selected"]], frame.death_by_day7
     cutoff, tradeoff = _rule(locked)
@@ -431,6 +468,8 @@ def _evaluate(locked, frame):
         "calibration": observed_risk_table(y, risk),
         "workload": pd.Series(policy_metrics(y, risk, cutoff, tradeoff), name="value").to_frame(),
         "subgroups": subgroup_audit(frame, risk, cutoff, SPLIT_SEED),
+        "survival": survival_metrics(locked["cox"], locked["preprocessor"].transform(model_features(frame)), frame,
+                                     REPORT_HORIZONS, SPLIT_SEED),
     }
 
 
@@ -523,6 +562,7 @@ def dry_run_release(bundle, validation, validation_scores, manifest_sha256=_MANI
             table.to_csv(rehearsal / f"{name}.csv")
         reread_policy, reread = load_release(rehearsal)
         side_by_side(reread["validation_metrics"], reread["metrics"], quiet=True)
+        side_by_side(reread["validation_survival"], reread["survival"], metrics=None, quiet=True)
         model_card_markdown(reread_policy, reread, split="Validation (rehearsal)")
         verified, note = verify_release(rehearsal, validation, validation_scores)
         if not verified:
@@ -573,24 +613,26 @@ def load_release(directory=RELEASE_DIR):
     policy = json.loads((directory / "policy.json").read_text())
     tables = {}
     for prefix in ("", "validation_"):
-        for name in ("metrics", "calibration", "workload", "subgroups"):
+        for name in ("metrics", "calibration", "workload", "subgroups", "survival"):
             path = directory / f"{prefix}{name}.csv"
             if path.exists():
-                tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name in ("metrics", "subgroups") else 0)
+                tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name in ("metrics", "subgroups", "survival")
+                                                    else 0)
     return policy, tables
 
 
-def side_by_side(validation_metrics, test_metrics, metrics=("AUROC", "Average precision", "Brier", "Brier skill"),
+def side_by_side(validation_table, test_table, metrics=("AUROC", "Average precision", "Brier", "Brier skill"),
                  quiet=False):
     """Validation and locked-test estimates with 95% intervals, one row per model and metric."""
     def formatted(table):
-        table = table.loc[table.index.get_level_values("metric").isin(metrics)]
+        if metrics is not None:
+            table = table.loc[table.index.get_level_values("metric").isin(metrics)]
         return table.apply(lambda r: f"{r['estimate']:.3f} ({r['lower95']:.3f} to {r['upper95']:.3f})", axis=1)
 
-    out = pd.concat({"validation": formatted(validation_metrics), "test": formatted(test_metrics)}, axis=1)
+    out = pd.concat({"validation": formatted(validation_table), "test": formatted(test_table)}, axis=1)
     if not quiet:
         sizes = {split: f"n={int(t['n'].iloc[0])}, events={int(t['events'].iloc[0])}"
-                 for split, t in (("validation", validation_metrics), ("test", test_metrics))}
+                 for split, t in (("validation", validation_table), ("test", test_table))}
         print(f"Validation: {sizes['validation']} | Test: {sizes['test']}")
     return out
 
@@ -611,15 +653,24 @@ def model_card_markdown(policy, tables, split="Test"):
         if metric in ("AUROC", "Average precision", "Brier", "Brier skill") and model in {policy["selected"], "Cox CIF",
                                                                                             "Training prevalence"}:
             lines.append(f"| {model} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to {row['upper95']:.3f}) |")
+    if "survival" in tables:
+        lines += ["", f"| Horizon | Metric (Cox CIF) | {split} estimate (95% CI) | Deaths |", "|---|---|---|---|"]
+        for (horizon, metric), row in tables["survival"].iterrows():
+            lines.append(f"| {horizon} | {metric} | {row['estimate']:.3f} ({row['lower95']:.3f} to "
+                         f"{row['upper95']:.3f}) | {int(row['events'])} |")
+    else:
+        lines += ["", "Survival master table: not part of this release. It cannot be added without reopening the "
+                      "held-out stays."]
     top = calibration.iloc[-1]
     lines += ["", f"Highest-risk bin ({top['n'] / n:.0%} of stays): {int(top['n'])} stays, {int(top['events'])} deaths; "
               f"mean predicted {top['predicted']:.1%} vs observed {top['observed']:.1%} "
               f"(95% CI {top['lower95']:.1%} to {top['upper95']:.1%}).", "",
-              f"Per 100 stays ({rule}): {workload['alerts per 100']:.1f} reviews, {workload['events found per 100']:.2f} "
-              f"deaths flagged, {workload['unnecessary reviews per 100']:.1f} unnecessary reviews, "
-              f"{workload['missed events per 100']:.2f} deaths missed; net benefit {workload['net benefit']:.4f} vs "
-              f"review-all {workload['review all']:.4f} and review-none 0. Capacity assumption: "
-              f"{policy['capacity_per_100']} per 100.", "",
+              f"Per 1,000 stays ({rule}): {10 * workload['alerts per 100']:.0f} reviews, "
+              f"{10 * workload['events found per 100']:.1f} deaths flagged, "
+              f"{10 * workload['unnecessary reviews per 100']:.0f} unnecessary reviews, "
+              f"{10 * workload['missed events per 100']:.1f} deaths missed; net benefit {workload['net benefit']:.4f} vs "
+              f"review-all {workload['review all']:.4f} and review-none 0. Capacity: "
+              f"{policy['capacity_per_100']} reviews per 100 admissions.", "",
               "| Grouping | Subgroup | n | Deaths | Predicted | Observed (95% CI) | Reviews per 100 | "
               "Sensitivity (95% CI) | AUROC within group (95% CI) | Flag |",
               "|---|---|---|---|---|---|---|---|---|---|"]

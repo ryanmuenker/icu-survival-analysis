@@ -17,23 +17,22 @@ Steps 1–10 are a worked analysis, not decisions everyone has to endorse. Pick 
 
 ## What workload and trade-off are acceptable? (Step 12)
 
-Verified on the **validation** split only, with the starter's Cox CIF model:
+Riverbend's constraint (Steps 1–2): about 9.9 adult ICU admissions a day (MIMIC-II at BIDMC, 2001–2007), 15 minutes per extra senior review (a 9.2-minute median chart review plus documentation) and one protected senior hour a day. That gives **40 extra reviews per 100 admissions on average**. Verified on the **validation** split only, with the Cox CIF model. Reviews, deaths and misses are per 1,000 eligible validation stays (first ICU stays of at least 48 hours); senior minutes a day are a staffing projection that assumes every admission is flagged at the same rate:
 
-| Threshold | Extra reviews per 100 | Events found per 100 | Missed events per 100 | Net benefit per stay |
-|---|---|---|---|---|
-| 2% | 88.0 | 5.38 | 0.00 | 0.0369 |
-| **5% (illustrative)** | **52.4** | 4.10 | 1.28 | 0.0156 |
-| 10% | 14.6 | 0.90 | 4.48 | −0.0063 |
+| Rule | Extra reviews | Early deaths flagged | Missed | Senior minutes a day | Net benefit at the 5% trade-off |
+|---|---|---|---|---|---|
+| Review everyone | 1,000 | 54 | 0 | 149 | 0.0040 |
+| **A: flag at ≥5%** | **524** | 41 | 13 | 78 | 0.0156 |
+| **B: capacity list (cut-off 6.74% from training scores)** | **385** | 33 | 20 | 57 | 0.0148 |
+| Capacity list sized for 15 per 100 | 146 | 9 | 45 | 22 | 0.0018 |
+| C: usual care | 0 | 0 | 54 | 0 | 0 |
 
-Capacity ceiling assumed by the starter: **10 extra reviews per 100 stays**. At the 5%
-threshold the policy asks for roughly five times that; even at 10% it exceeds the ceiling
-and net benefit turns negative. The starter's own Step 12 cell already prints
-`Within scenario capacity: False`.
+Option A projects to about 78 senior minutes a day against a budget of 60: **not feasible as specified**. Option B fits **on average** and, if every flag were reviewed, would beat reviewing everyone and no one. Day by day it does not fit: in the Step 12 simulation it has more flags than slots on about a third of days, 18% of its flags would not be reviewed within 24 hours, and only 50% of early deaths would actually be reviewed (net benefit 0.0117). A daily queue of the four highest scores never overflows and reviews 58%, but cannot be tested on the held-out set; a silent pilot should measure both. In the Cox sweep the first tested budget that beats both comparators is 20 per 100 (about 30 projected minutes); this is not a minimum staffing requirement. The protected hour is our assumption, not measured Riverbend policy.
 
 The numbers answer **two different questions**: how much unnecessary review is one correctly flagged event worth, and how many extra charts can the unit actually review?
 
 - The **5% individual risk cutoff** is the starter's example, not a staffing target. Under the [BMJ decision-curve framework](https://doi.org/10.1136/bmj.i6), a false alert is weighted 1/19 as much as a correctly flagged event at this threshold. Ask the lead how much review burden is acceptable; do not assume this is their preference.
-- There is a clinical precedent for testing 5%: [NELA, audit measure 6](https://ncab.hqip.org.uk/guides/national-emergency-laparotomy-audit-nela-context-page/) includes ≥5% mortality risk among criteria for consultant presence at emergency laparotomy. That surgical pathway is not evidence that 5% is right for day-7 mortality review at ICU admission. Neither source supplies our **10 reviews per 100** staffing assumption.
+- There is a clinical precedent for testing 5%: [NELA, audit measure 6](https://ncab.hqip.org.uk/guides/national-emergency-laparotomy-audit-nela-context-page/) includes ≥5% mortality risk among criteria for consultant presence at emergency laparotomy. That surgical pathway is not evidence that 5% is right for day-7 mortality review at ICU admission. Neither source supplies Riverbend's capacity; that comes from the admission and review-time data in Step 1.
 - Evaluate any alternative on validation, reporting both workload and missed events. Freeze the chosen rule before test. If it exceeds the agreed ceiling, report **not feasible as specified**; do not retune on test or quietly switch to “the top 10%.”
 - The trade-off and the ceiling have to be agreed with a stakeholder (the ICU clinical
   lead) **before** the candidate set, calibration and threshold are frozen for Step 14.
@@ -41,7 +40,7 @@ The numbers answer **two different questions**: how much unnecessary review is o
 - If the evidence cannot support any list that fits capacity, **no alert at all** is an
   acceptable recommendation.
 
-**Alternatives to take to the meeting:** (1) keep a fixed cutoff if its trade-off is defensible and its workload fits; (2) evaluate a capacity-limited queue if the real constraint is a fixed number of charts per shift; or (3) keep usual care with no model-triggered extra review. A queue needs a time window, an ordering rule using only scores available then, a tie rule, and an overflow owner. Selecting the top tenth of the entire validation cohort would use later arrivals and would not demonstrate that a live queue works. For any proposed rule, report reviews, unnecessary reviews, events flagged and events missed per 100. An unflagged day-7 death is a **model miss**; a flagged chart that nobody reviewed is a **workflow miss**, not measurable here.
+**Alternatives to take to the meeting:** (1) keep a fixed cutoff if its trade-off is defensible and its workload fits; (2) evaluate a capacity-limited queue if the real constraint is a fixed number of charts per shift; or (3) keep usual care with no model-triggered extra review. A queue needs a time window, an ordering rule using only scores available then, a tie rule, and an overflow owner. Selecting the top tenth of the entire validation cohort would use later arrivals and would not demonstrate that a live queue works. For any proposed rule, report reviews, unnecessary reviews, events flagged and events missed per 1,000. An unflagged day-7 death is a **model miss**; a flagged chart that nobody reviewed is a **workflow miss**, not measurable here.
 
 ## What still needs a group judgment? (Steps 11–15)
 
@@ -62,3 +61,4 @@ Add one row per resolved decision. Distinguish **confirmed by stakeholder**, **g
 | 2026-11-28 / Angelotxx271 | Discharge model and its PH problem (Step 7) | Keep the unstratified discharge model for scoring and report the remedies; rejected switching to a service-stratified or period-specific discharge model | Step 7 remedy tables: neither remedy changes day-7 death risk by more than 0.16 percentage points on average (largest 0.97); Brier 0.0506 either way; the stratified model still fails PH for age on 3 of 4 time scales | Group scenario assumption, pending group review. Revisit if a longer horizon is used, where the changing age effect matters more |
 | 2026-11-28 / Angelotxx271 | Calibration (Step 11) | No recalibration (`CALIBRATION = 'none'`). We tried three corrections (intercept-only, Platt scaling and isotonic regression), each learned on part of the validation stays and checked on the rest; none improved the Brier score, so we keep the model's original probabilities | Step 11 recalibration table: cross-fitted Brier changes of −0.0001 to −0.0002, every interval includes zero; intercept −0.12 and slope 0.85 with intervals that include perfect calibration | Group scenario assumption, pending group review. If the locked test shows clear miscalibration in the top bin, report it; never refit on test |
 | 2026-11-28 / open | Review rule and selected model (Step 12) | Options: (A) 5% cut-off judged at the 5% trade-off, reported as "not feasible as specified" with no alert recommended; (B) a capacity cut-off frozen from training scores; (C) usual care with no model-triggered review. Selected model proposed: Cox CIF | Step 12 threshold, capacity and decision-curve tables | **Unresolved**: needs a group decision before Step 14 |
+| 2026-12-01 / ryanmuenker | Capacity scenario and proposed review rule (Steps 1, 2, 12) | Model the client on BIDMC as Riverbend; capacity 40 per 100 admissions on average (60 protected senior minutes a day ÷ 15 minutes a review ÷ 9.9 admissions a day); propose option B (cut-off 0.0674 from training scores) for the held-out test and a silent pilot that runs it beside a daily top-4 queue. Rejected the unsourced 10-per-100 ceiling and option A (about 78 projected senior minutes a day) | Step 1 sourced inputs; Step 12 capacity table, sweep and daily simulation: B beats review-all and review-none on average (0.0148 against 0.0040) but overflows on about a third of simulated days | Group scenario assumption, pending group review. Revisit if a real ICU lead gives a different protected time or the pilot shows unacceptable overflow |
