@@ -25,11 +25,24 @@ Select **Python (icu-review)**, leave `FINAL_RELEASE = False` in Step 2, then **
 | `utils.py` | Verified download, cohort rules, admission feature allowlist, fixed split, two-cause risk calculation, evaluation, the survival master table (C-index, and AUROC, AUPRC and Brier at days 7 and 30), the subgroup audit (gender, age band, ICU service), the training-score capacity cut-off and the controlled final release. |
 | `survival_analysis.py`, `horizon_models.py`, `forest_explanation.py` | Development analyses for Steps 6–10: survival diagnostics, classifier tuning, and grouped forest explanations. No additional packages needed. |
 | `calibration_decisions.py` | Development analyses for Steps 11–12: calibration summaries and a cross-fitted recalibration check, threshold and capacity tables, a sweep of what each amount of senior time buys, and decision curves for every candidate. Training and validation only. |
-| `review_simulation.py` | Step 12 day-by-day projection: Poisson admissions resampled from evaluated stays, a fixed number of senior review slots, and either a cut-off with overflow to usual care or a daily top-k queue. Reports days over capacity and flags not reviewed within 24 hours. |
+| `review_simulation.py` | Step 12 day-by-day projection: Poisson admissions resampled from evaluated stays, a fixed number of senior review slots, and either a cut-off with overflow to usual care or a daily top-k queue. Reports days over capacity and flags not reviewed within 24 hours. `review_desk/simulator.js` mirrors it; change both together. |
+| `review_desk/` | Riverbend Review Desk: a browser planning tool built on the same simulator (see below). |
 | `MODEL_CARD.md` | One clinician-facing handoff, following the supplied eight-section template. Distinguishes planned use from demonstrated performance. |
 | [open_decisions.md](open_decisions.md) | Group meeting guide: choices to challenge, validation evidence, alternatives and a dated decision log for sign-off before the holdout. |
 | `data/` | Generated and ignored: checked source archive, `split_manifest.csv` (stay ID and split only) and its SHA-256 sidecar. No manual data download required. |
 | `artifacts/final_release/` | **Not created during development.** One final policy record, fitted bundle, and aggregate metrics, survival master table, calibration, workload and subgroup CSVs after release. Keep the frozen release with the submission. |
+
+## Riverbend Review Desk
+
+Open `review_desk/index.html` in any browser; no server, install or internet connection is needed. It replays the 781 validation stays day by day under the staffing you enter and has five parts:
+
+1. **Your constraints:** admissions a day, weekend admissions, protected senior minutes on weekdays and weekends, minutes per review, the review rule (capacity cut-off, fixed threshold or daily queue), and the trade-off as "unnecessary reviews per early death found".
+2. **Ten simulated years at the review desk:** flags and reviews a day, days with more flags than review slots, flags not reviewed within 24 hours, early deaths reviewed and unnecessary reviews per 1,000 stays, and net benefit against reviewing everyone.
+3. **What the next 15 minutes buy:** the same rule from 0 to at least 180 protected minutes a day, with the extra early deaths reviewed and the extra reviews per extra death at each step.
+4. **Who loses when the budget shrinks:** each age band's, ICU type's and gender's share of early deaths reviewed at your budget and at a smaller one, with groups under 10 validation deaths marked too few to judge.
+5. **Silent pilot planner:** how many days a silent pilot needs to observe a target number of early deaths or estimate the share reviewed to a chosen precision, and how many days over capacity to expect meanwhile.
+
+The defaults reproduce the Step 12 simulation. `review_desk/simulator.js` uses the same random stream, Poisson draw, selection order and capacity cut-off as `review_simulation.py`; across 16 input combinations the two gave identical results. `review_desk/data.js` holds each validation stay's day-7 risk from the Cox CIF, day-7 outcome, age band, ICU type and recorded gender, plus the training risk scores used for capacity cut-offs; it contains nothing from the held-out test stays. Regenerate it with `python review_desk/export_data.py` in the pinned environment if the cohort, split or model changes. Results are projections that assume independent arrivals and treat every admission like an eligible validation stay; they rest on 42 validation deaths and carry no confidence intervals.
 
 ## Data and clinical choices
 

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Riverbend Review Desk</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap">
+      <p class="eyebrow">Riverbend University Hospital · ICU second-look review</p>
+      <h1>How far does an hour of senior time go?</h1>
+      <p class="lede">A day-by-day projection of an admission-time review list for the ICU clinical lead. It replays the
+        781 validation stays from the course data under the staffing you enter. No held-out test stays are used.
+        This is a planning aid for a class project, not a clinical tool.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="panel" aria-labelledby="inputs-title">
+      <h2 id="inputs-title"><span class="step">1</span> Your constraints</h2>
+      <form id="settings" novalidate>
+        <fieldset>
+          <legend>Admissions</legend>
+          <label>ICU admissions per day
+            <input type="number" name="admissionsPerDay" min="0.5" max="200" step="any">
+          </label>
+          <p class="hint">Default 9.9: 25,328 adult ICU stays at BIDMC over 2001–2007 (Saeed et al., 2011).</p>
+          <label>Weekend admissions, % of a weekday
+            <input type="number" name="weekendAdmissionPercent" min="0" max="300" step="5">
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>Senior time</legend>
+          <label>Protected minutes, weekdays
+            <input type="number" name="seniorMinutesWeekday" min="0" max="1440" step="5">
+          </label>
+          <label>Protected minutes, weekends
+            <input type="number" name="seniorMinutesWeekend" min="0" max="1440" step="5">
+          </label>
+          <label>Minutes per review
+            <input type="number" name="minutesPerReview" min="1" max="240" step="1">
+          </label>
+          <p class="hint">A new ICU chart takes a median 9.2 minutes to read (Nolan et al., 2017); the default adds about
+            5 minutes to record the decision and speak to the bedside team.</p>
+        </fieldset>
+        <fieldset class="rule">
+          <legend>Review rule</legend>
+          <label class="choice"><input type="radio" name="rule" value="capacity"><span><strong>Capacity cut-off.</strong>
+            A fixed score cut-off, set on training scores so the list matches the slots on average.</span></label>
+          <label class="choice"><input type="radio" name="rule" value="threshold"><span><strong>Fixed risk
+            threshold.</strong> Flag everyone at or above
+            <input type="number" name="thresholdPercent" min="0.1" max="99" step="0.1" class="inline"> % predicted
+            risk.</span></label>
+          <label class="choice"><input type="radio" name="rule" value="queue"><span><strong>Daily queue.</strong>
+            Review the highest scores each day, up to the slots.</span></label>
+          <p class="hint">With a cut-off or threshold, flags beyond the day's slots go to usual care.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Trade-off</legend>
+          <label>One early death found is worth up to
+            <input type="number" name="unnecessaryReviewsPerDeath" min="1" max="999" step="1" class="inline">
+            unnecessary reviews
+          </label>
+          <p class="hint" id="tradeoff-note"></p>
+        </fieldset>
+      </form>
+      <p class="derived" id="derived" aria-live="polite"></p>
+      <p class="error" id="form-error" role="alert" hidden></p>
+    </section>
+
+    <section class="panel" aria-labelledby="desk-title">
+      <h2 id="desk-title"><span class="step">2</span> Ten simulated years at the review desk</h2>
+      <p class="section-lede">Each day draws a random number of admissions and gives each one the score of a
+        validation stay. Outcomes are per 1,000 simulated stays.</p>
+      <div class="kpis" id="kpis"></div>
+      <figure class="chart">
+        <div id="histogram"></div>
+        <figcaption id="histogram-caption"></figcaption>
+      </figure>
+    </section>
+
+    <section class="panel" aria-labelledby="minutes-title">
+      <h2 id="minutes-title"><span class="step">3</span> What the next 15 minutes buy</h2>
+      <p class="section-lede">The same rule re-run with more or less protected time. Weekend minutes move by the same
+        amount as weekday minutes.</p>
+      <figure class="chart">
+        <div id="minutes-chart"></div>
+        <figcaption id="minutes-caption"></figcaption>
+      </figure>
+      <div class="table-scroll"><table id="minutes-table"></table></div>
+    </section>
+
+    <section class="panel" aria-labelledby="who-title">
+      <h2 id="who-title"><span class="step">4</span> Who loses when the budget shrinks</h2>
+      <form class="inline-form" id="comparison-form" novalidate>
+        <label>Compare with
+          <input type="number" name="comparisonMinutes" min="0" max="1440" step="5" class="inline">
+          protected minutes on a weekday
+        </label>
+      </form>
+      <div class="table-scroll"><table id="who-table"></table></div>
+      <p class="hint">Groups with fewer than 10 deaths among the validation stays are too small to judge; their
+        shares rest on the same few patients resampled many times.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="pilot-title">
+      <h2 id="pilot-title"><span class="step">5</span> Silent pilot planner</h2>
+      <p class="section-lede">In a silent pilot the score runs in the background and nobody acts on it. These inputs
+        size how long it must run before the lead can trust the numbers above.</p>
+      <form class="pilot-form" id="pilot-form" novalidate>
+        <label>Admissions staying 48 hours or more, %
+          <input type="number" name="shareStaying48Hours" min="1" max="100" step="1">
+        </label>
+        <label>Early deaths to observe
+          <input type="number" name="pilotTargetDeaths" min="1" max="10000" step="1">
+        </label>
+        <label>Precision wanted for the share of deaths reviewed, ± percentage points
+          <input type="number" name="pilotPrecisionPoints" min="1" max="50" step="1">
+        </label>
+      </form>
+      <div class="kpis" id="pilot"></div>
+      <p class="hint">Default 50%: the median ICU stay in MIMIC-II was 2.2 days (Saeed et al., 2011). The model was
+        validated only on stays of 48 hours or more, so pilot outcomes are counted in that group.</p>
+    </section>
+
+    <section class="panel notes" aria-labelledby="notes-title">
+      <h2 id="notes-title">How to read this</h2>
+      <ul>
+        <li><strong>Projection, not measurement.</strong> Admissions arrive independently (Poisson) with no
+          time-of-day or seasonal pattern. Every admission is treated as resembling an eligible validation stay,
+          including short stays that are not in the data.</li>
+        <li><strong>Small evidence base.</strong> All outcomes come from 42 validation deaths, resampled. There are no
+          confidence intervals here.</li>
+        <li><strong>Found, not prevented.</strong> A flagged patient who dies is a death found, not a death prevented.
+          Usual care continues for everyone, flagged or not.</li>
+        <li><strong>Same engine as the notebook.</strong> This page's simulator reproduces
+          <code>review_simulation.py</code> exactly for the same inputs and seed.</li>
+      </ul>
+      <p class="sources">Sources: Silva et al., Comput Cardiol 2012; Saeed et al., Crit Care Med 2011; Nolan et al.,
+        Appl Clin Inform 2017; Hefter et al., Crit Care Med 2016; Ward et al. (SCCM), Crit Care Med 2013; Vickers et
+        al., BMJ 2016. Full references are in Step 1 of <code>icu_review.ipynb</code>.</p>
+    </section>
+  </main>
+
+  <footer class="wrap footer" id="provenance"></footer>
+
+  <script src="data.js"></script>
+  <script src="simulator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
