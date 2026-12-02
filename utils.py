@@ -310,6 +310,31 @@ def review_policy(y, risk, threshold):
     return policy_metrics(y, risk, threshold, threshold)
 
 
+def decision_uncertainty(y, risk, alert_cutoff, tradeoff, seed, draws=500):
+    """Paired bootstrap 95% intervals for the go/no-go quantities at a frozen cut-off.
+
+    Each resample of stays recomputes flag demand, deaths among flagged stays and net benefit (as if every flag were
+    reviewed) together with the review-all and review-none comparators, so the differences are paired.
+    """
+    y = np.asarray(y, dtype=bool)
+    flagged = np.asarray(risk) >= alert_cutoff
+    odds = tradeoff / (1 - tradeoff)
+
+    def measure(idx):
+        labels, flags = y[idx], flagged[idx]
+        net = np.mean(flags & labels) - odds * np.mean(flags & ~labels)
+        everyone = labels.mean() - odds * (1 - labels.mean())
+        return np.array([100 * flags.mean(), 100 * np.mean(flags & labels), net, net - everyone, net])
+
+    names = ["flags per 100", "deaths among flagged stays per 100", "net benefit if every flag is reviewed",
+             "net benefit minus review-all", "net benefit minus review-none"]
+    rng = np.random.default_rng(seed)
+    samples = np.array([measure(rng.integers(len(y), size=len(y))) for _ in range(draws)])
+    lower, upper = np.quantile(samples, [0.025, 0.975], axis=0)
+    return pd.DataFrame({"estimate": measure(np.arange(len(y))), "lower95": lower, "upper95": upper,
+                         "n": len(y), "events": int(y.sum())}, index=pd.Index(names, name="quantity"))
+
+
 def capacity_cutoff(train_risk, capacity_per_100):
     if capacity_per_100 >= 100:
         return -np.inf
@@ -467,6 +492,7 @@ def _evaluate(locked, frame):
         "metrics": compare_scores(y, scores, locked["training_rate"], SPLIT_SEED),
         "calibration": observed_risk_table(y, risk),
         "workload": pd.Series(policy_metrics(y, risk, cutoff, tradeoff), name="value").to_frame(),
+        "decision": decision_uncertainty(y, risk, cutoff, tradeoff, SPLIT_SEED),
         "subgroups": subgroup_audit(frame, risk, cutoff, SPLIT_SEED),
         "survival": survival_metrics(locked["cox"], locked["preprocessor"].transform(model_features(frame)), frame,
                                      REPORT_HORIZONS, SPLIT_SEED),
@@ -613,7 +639,7 @@ def load_release(directory=RELEASE_DIR):
     policy = json.loads((directory / "policy.json").read_text())
     tables = {}
     for prefix in ("", "validation_"):
-        for name in ("metrics", "calibration", "workload", "subgroups", "survival"):
+        for name in ("metrics", "calibration", "workload", "decision", "subgroups", "survival"):
             path = directory / f"{prefix}{name}.csv"
             if path.exists():
                 tables[prefix + name] = pd.read_csv(path, index_col=[0, 1] if name in ("metrics", "subgroups", "survival")
@@ -665,13 +691,27 @@ def model_card_markdown(policy, tables, split="Test"):
     lines += ["", f"Highest-risk bin ({top['n'] / n:.0%} of stays): {int(top['n'])} stays, {int(top['events'])} deaths; "
               f"mean predicted {top['predicted']:.1%} vs observed {top['observed']:.1%} "
               f"(95% CI {top['lower95']:.1%} to {top['upper95']:.1%}).", "",
-              f"Per 1,000 stays ({rule}): {10 * workload['alerts per 100']:.0f} reviews, "
-              f"{10 * workload['events found per 100']:.1f} deaths flagged, "
-              f"{10 * workload['unnecessary reviews per 100']:.0f} unnecessary reviews, "
-              f"{10 * workload['missed events per 100']:.1f} deaths missed; net benefit {workload['net benefit']:.4f} vs "
-              f"review-all {workload['review all']:.4f} and review-none 0. Capacity: "
-              f"{policy['capacity_per_100']} reviews per 100 admissions.", "",
-              "| Grouping | Subgroup | n | Deaths | Predicted | Observed (95% CI) | Reviews per 100 | "
+              f"Per 1,000 stays ({rule}): {10 * workload['alerts per 100']:.0f} flagged for review, "
+              f"{10 * workload['events found per 100']:.1f} deaths among flagged stays, "
+              f"{10 * workload['unnecessary reviews per 100']:.0f} flags on stays without a day-{policy['horizon']} death, "
+              f"{10 * workload['missed events per 100']:.1f} deaths not flagged; net benefit if every flag were reviewed "
+              f"{workload['net benefit']:.4f} vs review-all {workload['review all']:.4f} and review-none 0."]
+    if "decision" in tables:
+        decision = tables["decision"]
+
+        def paired(name, digits):
+            row = decision.loc[name]
+            return f"{row['estimate']:.{digits}f} ({row['lower95']:.{digits}f} to {row['upper95']:.{digits}f})"
+
+        lines.append(f"Paired 95% intervals: net benefit minus review-all {paired('net benefit minus review-all', 4)}; "
+                     f"minus review-none {paired('net benefit minus review-none', 4)}; flags per 100 "
+                     f"{paired('flags per 100', 1)}.")
+    else:
+        lines.append("Net-benefit intervals: not part of this release.")
+    lines += [f"Capacity: {policy['capacity_per_100']} reviews per 100 admissions on average. This set has no admission "
+              "dates, so it counts flags, not completed reviews, and cannot show whether the list fits each day; Step 12 "
+              "projects that from a simulation and a silent pilot would measure it.", "",
+              "| Grouping | Subgroup | n | Deaths | Predicted | Observed (95% CI) | Flags per 100 | "
               "Sensitivity (95% CI) | AUROC within group (95% CI) | Flag |",
               "|---|---|---|---|---|---|---|---|---|---|"]
 
