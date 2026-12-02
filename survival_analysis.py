@@ -4,9 +4,10 @@ import pandas as pd
 from lifelines import CoxPHFitter, KaplanMeierFitter, NelsonAalenFitter
 from lifelines.statistics import logrank_test, multivariate_logrank_test, proportional_hazard_test
 from lifelines.utils import restricted_mean_survival_time
+from sklearn.impute import SimpleImputer
 from sklearn.metrics import roc_auc_score
 
-from utils import _wilson, cox_death_risk
+from utils import _wilson, capacity_cutoff, cox_death_risk, model_features, policy_metrics
 
 
 def age_survival(train, horizon):
@@ -268,20 +269,55 @@ def discharge_ph_remedy(cox_data, models, xv, val, horizon, reference_cif):
     age_by_period = pd.DataFrame(periods).set_index("period")
 
     grid = np.arange(0, horizon + 1)
-    death_hazard = models["died"].predict_cumulative_hazard(xv, times=grid).to_numpy()
+    death_hazard = models["died"].predict_cumulative_hazard(xv, times=grid)[xv.index].to_numpy()
     frame = pd.DataFrame({"Age": xv["Age"].to_numpy(), "service": _service_labels(xv)}, index=xv.index)
-    remedied = _cif_from_cumulative_hazards(death_hazard,
-                                            stratified.predict_cumulative_hazard(frame, times=grid).to_numpy())
+    stratified_hazard = stratified.predict_cumulative_hazard(frame, times=grid)[xv.index]
+    per_service = pd.concat([stratified.predict_cumulative_hazard(group, times=grid)
+                             for _, group in frame.groupby("service")], axis=1)[xv.index]
+    remedied = _cif_from_cumulative_hazards(death_hazard, stratified_hazard.to_numpy())
     check = _cif_from_cumulative_hazards(death_hazard,
-                                         models["discharged"].predict_cumulative_hazard(xv, times=grid).to_numpy())
+                                         models["discharged"].predict_cumulative_hazard(xv, times=grid)[xv.index].to_numpy())
     reference = np.asarray(reference_cif)
     outcome = (val["time_days"].le(horizon) & val["event_type"].eq(1)).to_numpy(dtype=float)
     change = remedied - reference
     summary = pd.Series({
         "code check: recomputed original CIF equals Step 7 CIF": bool(np.allclose(check, reference, atol=1e-10)),
+        "code check: stratified hazards match each stay's own service": bool(np.allclose(stratified_hazard, per_service)),
         "mean absolute change (percentage points)": 100 * np.abs(change).mean(),
         "largest absolute change (percentage points)": 100 * np.abs(change).max(),
         "original Brier": np.mean((reference - outcome) ** 2), "stratified-discharge Brier": np.mean((remedied - outcome) ** 2),
         "original AUROC": roc_auc_score(outcome, reference), "stratified-discharge AUROC": roc_auc_score(outcome, remedied),
     }, name=f"Day {horizon}, validation stays")
     return ph, age_by_period, summary, remedied
+
+
+def clock_policy_sensitivity(train, validation, capacity_per_100, tradeoff, horizon):
+    """Refit the Cox CIF and its training capacity cut-off under each day-`horizon` clock, then judge each on validation.
+
+    The recorded clock times a death by its recorded death day; the length-of-stay clock times every stay by its
+    hospital exit day. Each clock gets its own models, its own cut-off from training scores and its own labels.
+    """
+    pre = SimpleImputer(strategy="median").set_output(transform="pandas")
+    xt, xv = pre.fit_transform(model_features(train)), pre.transform(model_features(validation))
+    clocks = {"recorded death day": "time_days", "length-of-stay clock": "Length_of_stay"}
+    rows = {}
+    for name, column in clocks.items():
+        data = xt.assign(time=train[column], died=train["event_type"].eq(1), discharged=train["event_type"].eq(2))
+        models = {event: CoxPHFitter().fit(data[[*xt.columns, "time", event]], "time", event)
+                  for event in ("died", "discharged")}
+        cutoff = capacity_cutoff(cox_death_risk(models, xt, horizon), capacity_per_100)
+        y = validation["event_type"].eq(1) & validation[column].le(horizon)
+        result = policy_metrics(y, cox_death_risk(models, xv, horizon), cutoff, tradeoff)
+        rows[name] = {
+            f"validation deaths by day {horizon}": int(y.sum()),
+            "alert cut-off (training scores)": cutoff,
+            "flags per 1,000": 10 * result["alerts per 100"],
+            "deaths flagged per 1,000": 10 * result["events found per 100"],
+            "deaths missed per 1,000": 10 * result["missed events per 100"],
+            f"flags without a day-{horizon} death per 1,000": 10 * result["unnecessary reviews per 100"],
+            "net benefit": result["net benefit"],
+            "review all": result["review all"],
+            "within capacity on average": bool(result["alerts per 100"] <= capacity_per_100),
+            "beats review-all and review-none": bool(result["net benefit"] > max(result["review all"], 0)),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("clock")
