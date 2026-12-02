@@ -4,8 +4,8 @@
 
 | Field | Development record |
 |---|---|
-| Version and last run | Starter v0.1. Development notebook run: 2026-11-18. Final evaluation: not run. |
-| Ownership and contact | AI for Healthcare project group. Before handoff, have the current members confirm their names, designate a maintainer and supply a monitored contact address. No clinical service has accepted ownership. |
+| Version and last run | Development v0.2 (Riverbend scenario, PRs #1–#11). Last development update: 2026-12-02. Final test evaluation: not run (`FINAL_RELEASE = False`). |
+| Ownership and contact | AI for Healthcare Group 2 (Leen, Angel, Ryan, William, Lea). Designate a maintainer and monitored contact address before any handoff. No clinical service has accepted ownership. |
 | Notebook and saved model | `icu_review.ipynb`; no final model released. Step 14 will save `artifacts/final_release/fitted.joblib` alongside the policy and results. |
 | Data, split and software | Source SHA-256 `8f92794cb8ecc4e61ba5aea6ab4b5d983e9aa362a15d10ba41c09b86bfb09894`; split SHA-256 `bddc290755539a7f65f86df2d279311666144c7d54a039a12b6dc92aee4e30f8` (Steps 3, 5). Versions: `environment.yml`; full Apple Silicon lock: `environment-osx-arm64.lock`. |
 
