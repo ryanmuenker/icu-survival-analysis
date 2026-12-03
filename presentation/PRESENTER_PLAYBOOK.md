@@ -48,7 +48,7 @@ Before judging any model, we have to ask how many extra charts Riverbend's senio
 We modelled Riverbend on Beth Israel Deaconess Medical Center in Boston, where our data come from: 9.9 adult ICU admissions a day. Time-motion studies show reading a new ICU chart takes about nine minutes, plus five minutes to document and talk to the team, so fifteen minutes per review. Intensivists are already fully loaded, so Riverbend would need to protect sixty senior minutes a day. That buys four extra reviews a day, or forty per hundred admissions.
 
 [Point to the top-right box and table]
-A flag only triggers a senior chart read within twenty-four hours; routine care never stops. Volume, read time, and workload limits are published facts. The sixty-minute budget and five percent trade-off, valuing one early death like nineteen extra reviews, are assumptions Riverbend's lead must confirm.
+A flag only triggers a senior chart read, with a target of twenty-four hours; routine care never stops. Volume, read time, and workload limits are published facts. The sixty-minute budget and five percent trade-off, valuing one early death like nineteen extra reviews, are assumptions Riverbend's lead must confirm.
 
 ---
 
@@ -73,7 +73,7 @@ Next, how did we build an honest score without peeking at the future?
 An admission score is only honest if it uses facts truly known at minute zero.
 
 [Point to the two cards on the right]
-Only two inputs have verified admission timing here: age, and which of the four ICU units the patient entered. Sex is kept strictly for fairness auditing and never enters the score. Everything measured later stays out: length of stay, labs, vitals, and severity scores like SAPS and SOFA. In fact, SAPS and SOFA alone ranked worse than age and ICU unit, 0.63 versus 0.66.
+Only two inputs have verified admission timing here: age, and which of the four ICU units the patient entered. Sex is kept strictly for fairness auditing and never enters the score. Everything measured later stays out: length of stay, labs, vitals, and severity scores like SAPS and SOFA, which are scored over the first 24 to 48 hours.
 
 [Point to the bar chart on the left]
 Look at the orange bar to see why this matters. A cheating model using only length of stay jumps from 0.654 to 0.785, where 0.50 is a coin flip. Even a clean random split cannot fix leakage because both halves hold finished charts. The lower teal score is the honest one you can actually run.
@@ -116,7 +116,7 @@ Now let us see what this modest score buys inside one senior hour a day.
 
 [Slide 7 | 6:40 to 7:55]
 
-Let us put performance in Riverbend's real units: per thousand eligible admissions, about three and a half months, where roughly 54 patients die in week one.
+Let us put performance in Riverbend's real units: per thousand eligible stays, those lasting at least 48 hours, about six and a half months of Riverbend admissions, where roughly 54 patients die in week one.
 
 [Point to the table on the left and the bars on the right]
 Reviewing everyone takes 149 minutes a day, impossible. Option A, flagging at five percent risk, catches 41 early deaths and misses 13, but demands 524 flags per thousand, or 78 senior minutes a day against our 60-minute budget. Not feasible as specified.
@@ -133,7 +133,7 @@ Remember too: these historical counts measure flags, not completed reviews, alon
 Option B fits 57 minutes on average, and most teams stop there. We stress-tested real days, and averages lie.
 
 [Point to the orange bars and top-right card]
-Arrivals come in waves. Across 3,650 simulated Riverbend days at 9.9 arrivals and four senior slots a day, Option B overflows on 34 percent of days, one in every three days. Overflow drops back to usual care, leaving 18 percent of flagged charts unreviewed within twenty-four hours. Actual early deaths reviewed fall from 33 to 27 of 54, just half, and under-65 capture drops to 16 percent.
+Arrivals come in waves. Across 3,650 simulated Riverbend days at 9.9 arrivals and four senior slots a day, Option B overflows on 34 percent of days, one in every three days. Overflow drops back to usual care, leaving 18 percent of flagged charts unreviewed within twenty-four hours. Actual early deaths reviewed fall from 33 to 27 of 54, just half, and under-65 capture drops to 15 percent.
 
 [Point to the teal bars and bottom-right card]
 Inside the exact same sixty minutes, a Daily Top-4 Queue fixes that: rank each day's admissions and review the top four. Overflow drops to zero by design, reviewed deaths rise to 31 of 54, 58 percent, and under-65 capture doubles to 31 percent, with the same net benefit though more reviews on quiet days.
@@ -169,7 +169,7 @@ Now let us check who this rule misses and what policy risks Riverbend must weigh
 Before spending a single senior hour, we have to see who slips through.
 
 [Point to the top two bars]
-Shrinking the list to fit one hour hits younger patients hardest. Option B flags 88 percent of early deaths aged sixty-five and over, 22 of 25, but only 24 percent under sixty-five, just 4 of 17. Because age is one of only two predictors, far fewer younger patients clear the cutoff, and daily overflow drops them to 16 percent, whereas the Daily Top-4 Queue doubles that to 31 percent.
+Shrinking the list to fit one hour hits younger patients hardest. Option B flags 88 percent of early deaths aged sixty-five and over, 22 of 25, but only 24 percent under sixty-five, just 4 of 17. Because age is one of only two predictors, far fewer younger patients clear the cutoff, and daily overflow drops them to 15 percent, whereas the Daily Top-4 Queue doubles that to 31 percent.
 
 [Point to the lower bars and middle card]
 Two more blind spots stand out. Inside the Medical ICU, where nearly half of all deaths happen, the score reduces to age alone and ranks at a coin flip, AUROC 0.48. Women are flagged slightly more than men yet have lower capture, 50 versus 71 percent, with overlapping intervals. And cardiac surgery has zero patients flagged and only two deaths.
@@ -248,9 +248,9 @@ This is a tool to focus senior clinicians' time, never a replacement for their j
 7. **The discharge Cox model failed proportional hazards : why didn't you replace it?** We tested both remedies in Step 7 (early-only ≤7d fit and service-stratified discharge Cox): neither moved individual Day-7 death risks by more than 0.12 percentage points on average (max 0.26 pp), with Brier 0.0505 vs 0.0506. We kept the simpler model for Day-7 and would revisit for a Day-30 horizon.
 8. **Why didn't you recalibrate when the top fifth predicted 11.8% vs 7.1% observed?** With only 11 deaths in the top fifth, the 95% CI (4.0–12.3%) still contains 11.8%, and the 4th quintile did the opposite (7.8% vs 10.3%). Across 5-fold cross-fitted intercept, Platt, and isotonic checks, none improved Brier beyond noise (≤0.0002), and isotonic degraded AUROC (0.657 → 0.626).
 9. **Inside Medical ICU your AUROC is 0.48 : doesn't that break the model?** It exposes the real weakness of having only two predictors: once ICU unit is fixed to MICU, the score reduces to age alone, which barely separates MICU deaths (CI 0.35–0.62). That's a primary reason we recommend a silent pilot and highlight a 24–48h physiology model as the smarter upgrade path.
-10. **Why not add SAPS-I or SOFA?** First, they are calculated over the first 24–48 hours (leakage at admission); second, in a training check SAPS-I + SOFA alone ranked *worse* than Age + ICU unit (0.63 vs 0.66).
-11. **Could you add separate cutoffs for under-65s or women to fix the sensitivity gaps?** No : tuning separate cutoffs on 17–18 deaths would overfit noise and create unstable care rules. Instead we keep universal usual escalation, test the Daily Top-4 Queue (which doubles under-65 capture from 16% to 31%), and audit missed charts directly.
-12. **Have you opened the sealed test set yet?** Not yet (`FINAL_RELEASE = False`) : we intentionally kept it sealed until the team freezes the Riverbend policy in `open_decisions.md` and merges PR #8, so the single holdout run is 100% locked and honest.
+10. **Why not add SAPS-I or SOFA?** They are calculated over the first 24–48 hours, so they do not exist at admission and would leak future information into an admission score. They belong in the 24–48 hour upgrade path, not in this score.
+11. **Could you add separate cutoffs for under-65s or women to fix the sensitivity gaps?** No : tuning separate cutoffs on 17–18 deaths would overfit noise and create unstable care rules. Instead we keep universal usual escalation, test the Daily Top-4 Queue (which doubles under-65 capture from 15% to 31%), and audit missed charts directly.
+12. **Have you opened the sealed test set yet?** Not yet (`FINAL_RELEASE = False`) : we intentionally kept it sealed until all five members sign off the Riverbend policy in `open_decisions.md`, so the single holdout run is 100% locked and honest.
 
 ---
 
@@ -261,13 +261,14 @@ Open `review_desk/index.html` in a browser tab before presenting (works 100% off
 - **Review desk:** live daily overflow & flags-per-day histogram (drag slots with mouse or arrow keys).
 - **Next 15 minutes:** marginal deaths reviewed per 1,000 for each extra 15-minute block.
 - **Who loses:** compares early-death review share across age, ICU type, and gender between two budgets.
-- **Silent pilot:** computes pilot length (~151 days to observe 40 early deaths; ~365 days for +/-10 percentage-point precision at 50% share).
+- **Silent pilot:** shows what a pilot of a chosen length can measure. A 90-day pilot sees ~24 early deaths: days over capacity to ±10 points, but the share of early deaths reached only to ±20. ±10 points on deaths needs ~365 days (40 deaths take ~151 days). Hover or click the chart to try other lengths.
 
-### Status After PRs #1-#11 Merged on `main` (2 Dec 2026)
+### Status After PRs #1-#12 Merged on `main` (3 Dec 2026)
 
 | Priority | Item | Current Status |
 |---|---|---|
 | **DONE** | PRs #1-#11 merged into `main` (Riverbend 40/100, `review_simulation.py`, `review_desk/`, PR #11 stratified PH fix & paired decision intervals) | Merged on `main` (`0408362`) |
-| **DONE (this PR)** | Synced `open_decisions.md`, `MODEL_CARD.md`, `icu_review.ipynb` (draft banners, leftover top-10% wording, Ryan+Angel endorsement) & added `presentation/` | In this PR |
+| **DONE** | PR #12: synced `open_decisions.md`, `MODEL_CARD.md`, `icu_review.ipynb` & added `presentation/` | Merged on `main` (`ab16dd8`) |
+| **DONE** | Number audit of the deck against a fresh notebook run (under-65 overflow capture 15%, SAPS/SOFA claim removed, slide 9 sweep redrawn with every tested budget, appendix placeholders filled) | This change |
 | **REQUIRED BEFORE SUBMISSION** | **Final 5-member sign-off & single Step 14 test release (`FINAL_RELEASE = True` once).** Leen, William, and Lea confirm the Riverbend rule & PR #11 test-interval reading rule in `open_decisions.md`, then one member runs `FINAL_RELEASE = True` once, resets to `False`, commits `artifacts/final_release/`, populates Step 14 + `MODEL_CARD.md` §§4-6 + `README.md` results, and saves `icu_review.ipynb` **with outputs**. | Pending full 5-member sign-off |
 | **NOTE** | If Step 14 runs on Linux/Windows instead of Apple Silicon, export `conda list --explicit --sha256` as a separate platform lockfile. | Check at release time |
