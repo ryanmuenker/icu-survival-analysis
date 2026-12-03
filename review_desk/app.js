@@ -14,10 +14,10 @@
   const minutesTip = document.getElementById("minutes-tip");
   const pilotSvg = document.getElementById("pilot-chart");
   const pilotTip = document.getElementById("pilot-tip");
-  const totalDeaths = pool.died.reduce((sum, value) => sum + value, 0);
-  const prevalence = totalDeaths / pool.died.length;
   const z = 1.959963984540054;
-  const planningShare = 0.5;
+  const powerZ = 0.8416212335729143;
+  const maxPilotDays = 1095;
+  const icuShort = { "Cardiac surgery recovery": "CSRU", "Coronary care": "CCU", "Medical ICU": "MICU", "Surgical ICU": "SICU" };
   const maxSweepPoints = 20;
   const view = { width: 640, height: 280 };
   const frame = { left: 48, right: 628, top: 24, bottom: 236 };
@@ -114,6 +114,7 @@
           tradeoff: 1 / (1 + values.unnecessaryReviewsPerDeath),
           days: defaults.days,
           seed: defaults.seed,
+          traceDays: maxPilotDays,
         }),
         cutoff,
       });
@@ -250,87 +251,126 @@
     $("groups-rows").innerHTML = rows.join("");
   }
 
-  function precisionPoints(count) {
-    return count > 0 ? 100 * z * Math.sqrt(planningShare * (1 - planningShare) / count) : Infinity;
+  function pilotSeries(result, values) {
+    const share = values.shareStaying48Hours / 100;
+    const length = result.trace.length;
+    const withScore = new Float64Array(length + 1);
+    const without = new Float64Array(length + 1);
+    result.trace.forEach((day, i) => {
+      let deaths = 0;
+      let reached = 0;
+      day.stays.forEach((stay, rank) => {
+        if (pool.died[stay] !== 1) return;
+        deaths += 1;
+        if (rank < day.reviewed) reached += 1;
+      });
+      const expected = day.stays.length ? day.reviewed * deaths / day.stays.length : 0;
+      withScore[i + 1] = withScore[i] + share * reached;
+      without[i + 1] = without[i] + share * expected;
+    });
+    return { withScore, without, length };
+  }
+
+  function gainRates(result, values) {
+    const share = values.shareStaying48Hours / 100;
+    const reviewsPer1000 = reviews(result);
+    const base = result.summary["deaths per 1,000 stays"] / 1000;
+    const hitRate = reviewsPer1000 > 0 ? found(result) / reviewsPer1000 : 0;
+    const perDay = (found(result) - base * reviewsPer1000) / 1000 * result.summary["admissions per day"] * share;
+    const reviewsPerDay = result.summary["reviews per day"] * share;
+    let proofDays = Infinity;
+    if (reviewsPerDay > 0 && hitRate > base) {
+      const needed = ((z * Math.sqrt(base * (1 - base)) + powerZ * Math.sqrt(hitRate * (1 - hitRate))) / (hitRate - base)) ** 2;
+      proofDays = Math.ceil(needed / reviewsPerDay);
+    }
+    return { perDay, proofDays };
+  }
+
+  function renderDay(trace, index) {
+    const day = trace[index];
+    const age = pool.groups["Age band"];
+    const icu = pool.groups["ICU type"];
+    let deaths = 0;
+    let reached = 0;
+    const chips = day.stays.map((stay, rank) => {
+      const died = pool.died[stay] === 1;
+      if (died) deaths += 1;
+      if (died && rank < day.reviewed) reached += 1;
+      const state = rank < day.reviewed ? " reviewed" : rank < day.flagged ? " overflow" : "";
+      const band = age.labels[age.codes[stay]] === "65 and over" ? "65+" : "<65";
+      const unit = icuShort[icu.labels[icu.codes[stay]]] || icu.labels[icu.codes[stay]];
+      return `<li class="chip${state}${died ? " died" : ""}">${number(100 * pool.risk[stay], 1)}% · ${band} · ${escapeHtml(unit)}${died ? " †" : ""}</li>`;
+    });
+    setText("pilot-day-title", `Day ${index + 1}: ${slotCount(day.stays.length, "arrival")}, ${slotCount(day.slots, "slot")}, `
+      + `${slotCount(deaths, "early death")}, ${reached} on the list`);
+    $("pilot-day-list").innerHTML = chips.join("") || '<li class="chip">No arrivals</li>';
   }
 
   function renderPilot(values) {
     const result = simulateAt(values, values.seniorMinutesWeekday);
-    const reviewsNobody = result.weekdaySlots === 0 && result.weekendSlots === 0;
-    const queue = values.rule === "queue";
-    const averageAdmissions = values.admissionsPerDay * (5 + 2 * values.weekendAdmissionPercent / 100) / 7;
-    const deathsPerDay = averageAdmissions * values.shareStaying48Hours / 100 * prevalence;
-    const days = values.pilotDays;
-    const target = values.pilotPrecisionPoints;
-    const countNeeded = Math.ceil(z * z * planningShare * (1 - planningShare) / (target / 100) ** 2);
-    const deathDays = Math.ceil(countNeeded / deathsPerDay);
-    const workloadDays = Math.ceil(countNeeded);
-    const deaths = days * deathsPerDay;
-    const flags = days * result.summary["flags per day"];
-    setText("pilot-deaths", whole(deaths));
-    setText("pilot-death-precision", reviewsNobody ? "–" : `±${number(precisionPoints(deaths), 0)}`);
-    setText("pilot-day-precision", queue ? "–" : `±${number(precisionPoints(days), 0)}`);
-    let note;
-    if (reviewsNobody) {
-      note = `No review slots: nobody would be reviewed, so there is no share of early deaths to measure. `
-        + `About ${whole(deaths)} early deaths would occur in ${whole(days)} days.`;
-    } else if (queue) {
-      note = `In ${whole(days)} days: about ${whole(deaths)} early deaths and ${whole(flags)} flags logged. The daily queue `
-        + `never overflows, so only the share of early deaths reached needs measuring: ±${number(precisionPoints(deaths), 0)} `
-        + `points now, ±${number(target, 0)} after ${whole(deathDays)} days.`;
-    } else {
-      note = `In ${whole(days)} days: about ${whole(deaths)} early deaths and ${whole(flags)} flags logged. Days over capacity `
-        + `are pinned down to ±${number(precisionPoints(days), 0)} points, but the share of early deaths the list reaches only `
-        + `to ±${number(precisionPoints(deaths), 0)}. ±${number(target, 0)} points needs ${whole(workloadDays)} days for `
-        + `workload and ${whole(deathDays)} days for deaths.`;
+    const series = pilotSeries(result, values);
+    const rates = gainRates(result, values);
+    const noSlots = result.weekdaySlots === 0 && result.weekendSlots === 0;
+    const days = Math.min(values.pilotDays, series.length);
+    const reached = series.withScore[days];
+    const baseline = series.without[days];
+    const gain = Math.round(reached) - Math.round(baseline);
+    setText("pilot-with", whole(reached));
+    setText("pilot-without", whole(baseline));
+    setText("pilot-gain", noSlots ? "–" : `${signed(gain, 0)}${baseline > 0 ? ` (${number(reached / baseline, 1)}×)` : ""}`);
+    let note = "No review slots: the list is empty, so the score has nothing to add.";
+    if (!noSlots) {
+      note = `Over ${whole(days)} days the list would reach ${whole(reached)} early deaths, against ${whole(baseline)} if the same `
+        + `hour went to charts picked without the score: about ${whole(rates.perDay * 365)} more a year. `
+        + (Number.isFinite(rates.proofDays)
+          ? `A silent pilot needs about ${whole(rates.proofDays)} days to show this gain (80% power). `
+          : "Here the list does not beat unscored picks, so a pilot could not show a gain. ")
+        + "Counts cover stays of 48 hours or more.";
     }
     setText("pilot-note", note);
 
     const { left, right, top, bottom } = frame;
-    const yMax = 40;
-    const xScale = niceScale(Math.max(days, reviewsNobody ? workloadDays : deathDays, 120) * 1.15);
+    const proof = Number.isFinite(rates.proofDays) ? rates.proofDays : 0;
+    const xScale = niceScale(Math.min(maxPilotDays, Math.max(days, proof, 120) * 1.1));
     const xMax = xScale.top;
+    const end = Math.min(xMax, series.length);
+    const yScale = niceScale(Math.max(series.withScore[end], series.without[end], 1) * 1.08);
     const x = (d) => left + d / xMax * (right - left);
-    const y = (points) => bottom - Math.min(points, yMax) / yMax * (bottom - top);
-    const countAt = (points) => z * z * planningShare * (1 - planningShare) / (points / 100) ** 2;
-    const path = (rate) => {
-      const start = countAt(yMax) / rate;
-      return Array.from({ length: 161 }, (_, i) => start + i * (xMax - start) / 160)
-        .map((d) => `${x(d)},${y(precisionPoints(d * rate))}`).join(" ");
-    };
+    const y = (v) => bottom - v / yScale.top * (bottom - top);
+    const step = Math.max(1, Math.floor(end / 300));
+    const marks = [];
+    for (let d = 0; d <= end; d += step) marks.push(d);
+    if (marks[marks.length - 1] !== end) marks.push(end);
+    const points = (counts) => marks.map((d) => `${x(d)},${y(counts[d])}`);
     const parts = [];
-    for (let tick = 0; tick <= yMax; tick += 10) {
-      parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, `±${tick}`, "end"));
+    for (let tick = 0; tick <= yScale.top + 1e-9; tick += yScale.step) {
+      parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, String(Math.round(tick)), "end"));
     }
     for (let tick = 0; tick <= xMax + 1e-9; tick += xScale.step) {
       parts.push(text(x(tick), bottom + 20, String(Math.round(tick)), "middle"));
     }
-    parts.push(line(left, bottom, right, bottom, "axis"), line(left, y(target), right, y(target), "ceiling"),
-      text(left + 6, y(target) - 6, `±${number(target, 0)} target`, "start"));
-    if (!queue) {
-      parts.push(`<polyline points="${path(1)}" class="curve secondary"/>`,
-        `<circle cx="${x(workloadDays)}" cy="${y(target)}" r="3.5" class="point"/>`,
-        text(x(workloadDays), y(target) + 16, `${whole(workloadDays)} d`, "middle", "label"),
-        text(right, y(precisionPoints(xMax)) + 16, "Days over capacity", "end"));
+    parts.push(`<polygon points="${[...points(series.withScore), ...points(series.without).reverse()].join(" ")}" class="gain"/>`,
+      line(left, bottom, right, bottom, "axis"),
+      `<polyline points="${points(series.without).join(" ")}" class="curve secondary"/>`,
+      `<polyline points="${points(series.withScore).join(" ")}" class="curve"/>`,
+      text(x(end) - 4, y(series.withScore[end]) - 10, "With the score", "end", "label"),
+      text(x(end) - 4, y(series.without[end]) + 18, "Same hour, no score", "end"));
+    if (proof && proof <= xMax) {
+      parts.push(line(x(proof), top, x(proof), bottom, "ceiling"),
+        text(x(proof) + 6, bottom - 8, `gain provable ~${whole(proof)} days`, "start"));
     }
-    if (!reviewsNobody) {
-      const labelLevel = Math.min(target + 14, yMax - 6);
-      const labelX = x(countAt(labelLevel) / deathsPerDay) + 8;
-      const fits = labelX + 190 <= right;
-      parts.push(`<polyline points="${path(deathsPerDay)}" class="curve"/>`,
-        `<circle cx="${x(deathDays)}" cy="${y(target)}" r="3.5" class="point"/>`,
-        text(x(deathDays), y(target) - 10, `${whole(deathDays)} d`, "middle", "label"),
-        text(fits ? labelX : right, y(labelLevel) - 4, "Share of early deaths reached", fits ? "start" : "end", "label"));
-    }
-    const pilotLabelFits = x(days) + 96 <= right;
+    const labelFits = x(days) + 96 <= right;
     parts.push(line(x(days), top - 8, x(days), bottom, "limit"),
-      text(x(days) + (pilotLabelFits ? 8 : -8), top + 12, `${whole(days)}-day pilot`, pilotLabelFits ? "start" : "end", "label"),
+      text(x(days) + (labelFits ? 8 : -8), top + 4, `${whole(days)}-day pilot`, labelFits ? "start" : "end", "label"),
+      `<circle cx="${x(days)}" cy="${y(reached)}" r="4.5" class="current"/>`,
       `<g class="guide" id="pilot-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
-      text(left, 12, "Uncertainty (± percentage points)"), text((left + right) / 2, 274, "Pilot length (days)", "middle"));
+      text(left, 12, "Early deaths reached (48 h+ stays)"), text((left + right) / 2, 274, "Pilot day", "middle"));
     pilotSvg.innerHTML = parts.join("");
     pilotSvg.setAttribute("aria-valuenow", String(days));
-    pilotSvg.setAttribute("aria-valuetext", `${whole(days)}-day pilot; about ${whole(deaths)} early deaths`);
-    pilotState = { x, y, xMax, days, deathsPerDay, reviewsNobody, queue };
+    pilotSvg.setAttribute("aria-valuetext", `${whole(days)}-day pilot; ${whole(reached)} early deaths reached against ${whole(baseline)} without the score`);
+    const firstHit = result.trace.slice(0, days).findIndex((day) => day.stays.slice(0, day.reviewed).some((stay) => pool.died[stay] === 1));
+    pilotState = { x, y, xMax, end, days, series, trace: result.trace, defaultDay: Math.max(firstHit, 0) };
+    renderDay(pilotState.trace, pilotState.defaultDay);
   }
 
   const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
@@ -502,21 +542,21 @@
     pilotTip.hidden = true;
     const guide = document.getElementById("pilot-guide");
     if (guide) guide.setAttribute("visibility", "hidden");
+    if (pilotState) renderDay(pilotState.trace, pilotState.defaultDay);
   }
 
   function pilotDayAt(event) {
     const point = toView(pilotSvg, event);
     const raw = (point.x - frame.left) / (frame.right - frame.left) * pilotState.xMax;
-    return Math.min(Math.max(Math.round(raw / 5) * 5, 7), 1095);
+    return Math.min(Math.max(Math.round(raw), 1), pilotState.end);
   }
 
   function hoverPilot(event) {
     if (!pilotState) return;
     const day = pilotDayAt(event);
-    const { x, y, deathsPerDay, reviewsNobody, queue } = pilotState;
-    const deaths = day * deathsPerDay;
+    const { x, y, series } = pilotState;
     const gx = x(day);
-    const gy = y(reviewsNobody ? precisionPoints(day) : precisionPoints(deaths));
+    const gy = y(series.withScore[day]);
     const guide = document.getElementById("pilot-guide");
     const [rule, dot] = guide.children;
     rule.setAttribute("x1", gx);
@@ -524,11 +564,9 @@
     dot.setAttribute("cx", gx);
     dot.setAttribute("cy", gy);
     guide.setAttribute("visibility", "visible");
-    const detail = [];
-    if (!reviewsNobody) detail.push(`deaths ±${number(precisionPoints(deaths), 0)}`);
-    if (!queue) detail.push(`overflow ±${number(precisionPoints(day), 0)}`);
-    placeTip(pilotTip, pilotSvg, gx, gy - 6, `<strong>${whole(day)} days</strong> · ${whole(deaths)} early deaths<br>`
-      + `${detail.join(" · ")}${day === pilotState.days ? "" : ` · click to set ${whole(day)}-day pilot`}`);
+    placeTip(pilotTip, pilotSvg, gx, gy - 6, `<strong>Day ${whole(day)}</strong> · list ${whole(series.withScore[day])} · `
+      + `no score ${whole(series.without[day])}<br>${day === pilotState.days ? "Current pilot length" : `click to set ${whole(day)}-day pilot`}`);
+    renderDay(pilotState.trace, day - 1);
   }
 
   pilotSvg.addEventListener("pointermove", hoverPilot);

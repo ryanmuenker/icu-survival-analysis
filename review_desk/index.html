@@ -41,7 +41,6 @@
           <div class="group" data-modes="pilot">
             <label>Pilot days<input name="pilotDays" type="number" min="7" max="1095" step="1"></label>
             <label>48 h+ stays %<input name="shareStaying48Hours" type="number" min="1" max="100" step="any"></label>
-            <label>Target ± pts<input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any"></label>
           </div>
           <button type="button" class="reset" id="reset">Reset</button>
         </form>
@@ -87,14 +86,19 @@
 
           <div data-modes="pilot">
             <dl class="stats">
-              <div><dt>Early deaths observed</dt><dd id="pilot-deaths"></dd></div>
-              <div><dt>Deaths reached (± pts)</dt><dd id="pilot-death-precision"></dd></div>
-              <div><dt>Days over capacity (± pts)</dt><dd id="pilot-day-precision"></dd></div>
+              <div><dt>Early deaths the list reaches</dt><dd id="pilot-with"></dd></div>
+              <div><dt>Same hour, no score</dt><dd id="pilot-without"></dd></div>
+              <div><dt>Gain from the score</dt><dd id="pilot-gain"></dd></div>
             </dl>
             <figure>
               <svg class="chart" id="pilot-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Pilot length in days" aria-valuemin="7" aria-valuemax="1095"></svg>
               <div class="tip" id="pilot-tip" hidden></div>
             </figure>
+            <div class="day">
+              <p class="day-title" id="pilot-day-title"></p>
+              <ul class="chips" id="pilot-day-list"></ul>
+              <p class="legend"><span class="chip reviewed">on the list</span><span class="chip overflow">flagged, no slot</span><span class="chip">not flagged</span><span>† died by day 7</span></p>
+            </div>
             <p class="note" id="pilot-note"></p>
           </div>
         </section>

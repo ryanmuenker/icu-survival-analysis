@@ -77,6 +77,16 @@ figcaption, .note { margin: 14px 0 0; font-size: 0.8125rem; color: #666; }
 .chart .curve.secondary { stroke: #aaa; }
 .chart .point { fill: #111; }
 .chart .current { fill: #fff; stroke: #111; stroke-width: 2; }
+.chart .gain { fill: #ececec; }
+
+.day { margin-top: 18px; }
+.day-title { margin: 0 0 8px; font-size: 0.8125rem; color: #111; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.chip { display: inline-block; padding: 2px 6px; border: 1px solid #ccc; border-radius: 3px; background: #fff; color: #111; font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chip.reviewed { border-color: #111; background: #111; color: #fff; }
+.chip.overflow { border-color: #ddd; background: #ddd; }
+.chip.died { font-weight: 700; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 0.75rem; color: #666; }
 
 table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 10px 0 10px 16px; border-bottom: 1px solid #eee; text-align: right; font-weight: 400; white-space: nowrap; }

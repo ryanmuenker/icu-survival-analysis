@@ -44,7 +44,7 @@
     const groups = pool.groups || {};
     const {
       rule, cutoff, admissionsPerDay, minutesPerReview, seniorMinutesWeekday, seniorMinutesWeekend,
-      weekendAdmissionFactor, tradeoff, days, seed,
+      weekendAdmissionFactor, tradeoff, days, seed, traceDays = 0,
     } = settings;
     if (rule !== "threshold" && rule !== "top-k") throw new Error("rule must be 'threshold' or 'top-k'.");
     const weekdaySlots = Math.floor(seniorMinutesWeekday / minutesPerReview);
@@ -57,6 +57,7 @@
       groupTotals[name] = group.labels.map(() => [0, 0, 0]);
     }
     const flagsPerDay = new Array(days);
+    const trace = [];
     for (let day = 0; day < days; day += 1) {
       const weekend = day % 7 >= 5;
       const slots = slotsByDay[day % 7];
@@ -75,6 +76,9 @@
       totals.flagged += flagged.length;
       totals.reviewed += reviewed.size;
       totals.daysOver += flagged.length > slots ? 1 : 0;
+      if (day < traceDays) {
+        trace.push({ stays: ranked.map((position) => picks[position]), flagged: flagged.length, reviewed: reviewed.size, slots });
+      }
       for (let position = 0; position < count; position += 1) {
         const index = picks[position];
         const death = died[index] === 1;
@@ -122,7 +126,7 @@
           share: groupDeaths ? seen / groupDeaths : NaN });
       });
     }
-    return { summary, byGroup, flagsPerDay, weekdaySlots, weekendSlots };
+    return { summary, byGroup, flagsPerDay, weekdaySlots, weekendSlots, trace };
   }
 
   const api = { randomStream, poisson, quantileLinear, capacityCutoff, simulate };
