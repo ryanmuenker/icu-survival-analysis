@@ -39,9 +39,9 @@
             <label>Compare at min<input name="comparisonMinutes" type="number" min="0" max="1440" step="any"></label>
           </div>
           <div class="group" data-modes="pilot">
+            <label>Pilot days<input name="pilotDays" type="number" min="7" max="1095" step="1"></label>
             <label>48 h+ stays %<input name="shareStaying48Hours" type="number" min="1" max="100" step="any"></label>
-            <label>Deaths to observe<input name="pilotTargetDeaths" type="number" min="1" max="10000" step="1"></label>
-            <label>Precision ± pts<input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any"></label>
+            <label>Target ± pts<input name="pilotPrecisionPoints" type="number" min="1" max="50" step="any"></label>
           </div>
           <button type="button" class="reset" id="reset">Reset</button>
         </form>
@@ -87,9 +87,14 @@
 
           <div data-modes="pilot">
             <dl class="stats">
-              <div><dt>Pilot length</dt><dd id="pilot-days"></dd></div>
               <div><dt>Early deaths observed</dt><dd id="pilot-deaths"></dd></div>
+              <div><dt>Deaths reached (± pts)</dt><dd id="pilot-death-precision"></dd></div>
+              <div><dt>Days over capacity (± pts)</dt><dd id="pilot-day-precision"></dd></div>
             </dl>
+            <figure>
+              <svg class="chart" id="pilot-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Pilot length in days" aria-valuemin="7" aria-valuemax="1095"></svg>
+              <div class="tip" id="pilot-tip" hidden></div>
+            </figure>
             <p class="note" id="pilot-note"></p>
           </div>
         </section>
