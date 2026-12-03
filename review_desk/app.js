@@ -9,9 +9,7 @@
   const results = document.getElementById("result-panel");
   const modeButtons = [...document.querySelectorAll("[data-mode]")];
   const deskSvg = document.getElementById("desk-chart");
-  const minutesSvg = document.getElementById("minutes-chart");
   const deskTip = document.getElementById("desk-tip");
-  const minutesTip = document.getElementById("minutes-tip");
   const pilotSvg = document.getElementById("pilot-chart");
   const pilotTip = document.getElementById("pilot-tip");
   const valueSvg = document.getElementById("value-chart");
@@ -23,7 +21,6 @@
   const icuDayCost = { full: 4300, avoidable: 750 };
   const preventableShare = 3.1;
   const icuShort = { "Cardiac surgery recovery": "CSRU", "Coronary care": "CCU", "Medical ICU": "MICU", "Surgical ICU": "SICU" };
-  const maxSweepPoints = 20;
   const view = { width: 640, height: 280 };
   const frame = { left: 48, right: 628, top: 24, bottom: 236 };
   const valueFrame = { left: 64, right: 628, top: 22, bottom: 150 };
@@ -31,7 +28,6 @@
   let mode = "desk";
   let timer = null;
   let deskState = null;
-  let minutesState = null;
   let pilotState = null;
   let valueState = null;
   let dragging = false;
@@ -204,48 +200,6 @@
     deskSvg.setAttribute("aria-valuenow", String(result.weekdaySlots));
     deskSvg.setAttribute("aria-valuetext", `${slotCount(result.weekdaySlots, "review slot")} on weekdays; ${share(s["days with more flags than slots"])} of days over capacity`);
     deskState = { left, top, bottom, step, columns, bars, limit, y, slots: result.weekdaySlots, minutesPerReview: values.minutesPerReview };
-  }
-
-  function renderMinutes(values) {
-    const current = values.seniorMinutesWeekday;
-    const end = Math.max(180, current + 60);
-    const step = Math.max(15, Math.ceil(end / maxSweepPoints / 15) * 15);
-    const points = new Set([current, current + 15]);
-    if (current >= 15) points.add(current - 15);
-    for (let minutes = 0; minutes <= end; minutes += step) points.add(minutes);
-    const rows = [...points].sort((a, b) => a - b).map((minutes) => ({ minutes, value: found(simulateAt(values, minutes)) }));
-    const now = simulateAt(values, current);
-    const next = simulateAt(values, current + 15);
-    const gain = found(next) - found(now);
-    setText("minutes-gain", signed(gain));
-    setText("minutes-last", current >= 15 ? signed(found(now) - found(simulateAt(values, current - 15))) : "–");
-    setText("minutes-cost", gain > 0 ? number((reviews(next) - reviews(now)) / gain) : "–");
-
-    const { left, right, top, bottom } = frame;
-    const total = now.summary["deaths per 1,000 stays"];
-    const maxX = rows[rows.length - 1].minutes;
-    const scale = niceScale(Math.max(total, ...rows.map((row) => row.value)));
-    const x = (minutes) => left + minutes / maxX * (right - left);
-    const y = (value) => bottom - value / scale.top * (bottom - top);
-    const parts = [];
-    for (let tick = 0; tick <= scale.top + 1e-9; tick += scale.step) {
-      parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, number(tick, 0), "end"));
-    }
-    const xStep = [30, 60, 120, 240, 480].find((s) => maxX / s <= 8);
-    for (let tick = 0; tick <= maxX; tick += xStep) parts.push(text(x(tick), bottom + 20, String(tick), "middle"));
-    parts.push(line(left, bottom, right, bottom, "axis"), line(left, y(total), right, y(total), "ceiling"),
-      text(right, y(total) - 8, "All early deaths", "end"),
-      `<polyline points="${rows.map((row) => `${x(row.minutes)},${y(row.value)}`).join(" ")}" class="curve"/>`);
-    for (const row of rows) {
-      if (row.minutes !== current) parts.push(`<circle cx="${x(row.minutes)}" cy="${y(row.value)}" r="2.5" class="point"/>`);
-    }
-    parts.push(`<g class="guide" id="minutes-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
-      `<circle cx="${x(current)}" cy="${y(found(now))}" r="6" class="current"/>`,
-      text((left + right) / 2, 274, "Protected weekday minutes", "middle"));
-    minutesSvg.innerHTML = parts.join("");
-    minutesSvg.setAttribute("aria-valuenow", String(current));
-    minutesSvg.setAttribute("aria-valuetext", `${current} weekday minutes; ${number(found(now))} early deaths reviewed per 1,000`);
-    minutesState = { rows, x, y, current, currentValue: found(now) };
   }
 
   function renderGroups(values) {
@@ -487,19 +441,17 @@
     valueState = { x, y, xMax, effect, averted, net, worthLow, worthHigh };
   }
 
-  const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot, value: renderValue };
+  const renderers = { desk: renderDesk, groups: renderGroups, pilot: renderPilot, value: renderValue };
 
   function update() {
     sync();
     const { values, valid } = read();
     results.classList.toggle("is-stale", !valid);
     hideDeskHover();
-    hideMinutesHover();
     hidePilotHover();
     hideValueHover();
     if (!valid) {
       deskState = null;
-      minutesState = null;
       pilotState = null;
       valueState = null;
       return;
@@ -580,35 +532,6 @@
     if (deskSvg.hasPointerCapture(event.pointerId)) deskSvg.releasePointerCapture(event.pointerId);
   }
 
-  function hideMinutesHover() {
-    minutesTip.hidden = true;
-    const guide = document.getElementById("minutes-guide");
-    if (guide) guide.setAttribute("visibility", "hidden");
-  }
-
-  function nearestRow(x) {
-    return minutesState.rows.reduce((best, row) =>
-      (Math.abs(minutesState.x(row.minutes) - x) < Math.abs(minutesState.x(best.minutes) - x) ? row : best));
-  }
-
-  function hoverMinutes(event) {
-    if (!minutesState) return;
-    const row = nearestRow(toView(minutesSvg, event).x);
-    const gx = minutesState.x(row.minutes);
-    const gy = minutesState.y(row.value);
-    const guide = document.getElementById("minutes-guide");
-    const [rule, dot] = guide.children;
-    rule.setAttribute("x1", gx);
-    rule.setAttribute("x2", gx);
-    dot.setAttribute("cx", gx);
-    dot.setAttribute("cy", gy);
-    guide.setAttribute("visibility", "visible");
-    const detail = row.minutes === minutesState.current
-      ? "Current budget"
-      : `${signed(row.value - minutesState.currentValue)} vs now · click to set ${row.minutes} min`;
-    placeTip(minutesTip, minutesSvg, gx, gy - 6, `<strong>${row.minutes} min</strong> · ${number(row.value)} per 1,000<br>${detail}`);
-  }
-
   function arrowStep(event) {
     return { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key] || 0;
   }
@@ -629,20 +552,6 @@
     if (!deskState || !step) return;
     event.preventDefault();
     setWeekdayMinutes(Math.max(deskState.slots + step, 0) * deskState.minutesPerReview);
-  });
-
-  minutesSvg.addEventListener("pointermove", hoverMinutes);
-  minutesSvg.addEventListener("pointerleave", hideMinutesHover);
-  minutesSvg.addEventListener("click", (event) => {
-    if (!minutesState) return;
-    setWeekdayMinutes(nearestRow(toView(minutesSvg, event).x).minutes);
-    hoverMinutes(event);
-  });
-  minutesSvg.addEventListener("keydown", (event) => {
-    const step = arrowStep(event);
-    if (!minutesState || !step) return;
-    event.preventDefault();
-    setWeekdayMinutes(minutesState.current + 15 * step);
   });
 
   function setPilotDays(days) {
