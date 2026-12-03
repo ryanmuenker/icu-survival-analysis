@@ -257,9 +257,8 @@ This is a tool to focus senior clinicians' time, never a replacement for their j
 ## 5. Live Q&A Tool (`review_desk/index.html`) & Remaining Pre-Submission Gate
 
 ### Live Interactive Companion for Q&A: Riverbend Review Desk
-Open `review_desk/index.html` in a browser tab before presenting (works 100% offline, mirrors `review_simulation.py` identically). If Professor Ivan asks *"what if weekends only have 30 minutes?"*, *"how long must the silent pilot run?"*, or *"what does 15 extra minutes buy?"*, you can show the exact answer live across five tabs:
+Open `review_desk/index.html` in a browser tab before presenting (works 100% offline, mirrors `review_simulation.py` identically). If Professor Ivan asks *"what if weekends only have 30 minutes?"*, *"how long must the silent pilot run?"*, or *"what is a senior hour worth?"*, you can show the exact answer live across four tabs:
 - **Review desk:** live daily overflow & flags-per-day histogram (drag slots with mouse or arrow keys).
-- **Next 15 minutes:** marginal deaths reviewed per 1,000 for each extra 15-minute block.
 - **Who loses:** compares early-death review share across age, ICU type, and gender between two budgets.
 - **Silent pilot:** compares the same senior hour with and without the score. Over a 150-day pilot, ~16 patients who went on to die by day 7 get a senior review with the score, against ~11 with charts picked without it (about 18 more a year); showing that gain needs ~293 days of silent logging (80% power). Hover a day to show that day's ranked list and who died.
 - **Resources:** what-if cost sheet and chart. One protected hour costs ~$84,000 a year (~$73 a review) and reaches ~118 reviewed patients a year who die in hospital (~49 by day 7). The default is deliberately optimistic: if reviews prevented 13% of those deaths (the fall seen with rapid response teams), that is ~15 deaths averted a year, worth ~$4.6–6.9M at $100,000–150,000 per healthy life-year; at 3.1%, the share of hospital deaths judged preventable, ~4 a year. Break-even is one death every 4–5 years. In cash alone it is a cost unless reviews shorten ICU stays. Say "could, if", never "saves".

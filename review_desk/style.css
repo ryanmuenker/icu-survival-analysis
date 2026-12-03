@@ -57,7 +57,7 @@ figcaption, .note { margin: 14px 0 0; font-size: 0.8125rem; color: #666; }
 .chart:focus-visible { outline: 2px solid #111; outline-offset: 6px; border-radius: 4px; }
 #desk-chart { touch-action: pan-y; }
 #desk-chart.near-line, #desk-chart.dragging { cursor: ew-resize; }
-#minutes-chart, #pilot-chart, #value-chart { cursor: pointer; }
+#pilot-chart, #value-chart { cursor: pointer; }
 .chart .halo { paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
 .chart.is-hovering .bar:not(.active) { opacity: 0.35; }
 .chart .bar.active { stroke: #111; stroke-width: 1.5; }

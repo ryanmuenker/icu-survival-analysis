@@ -15,7 +15,6 @@
         <h1>Riverbend review desk</h1>
         <nav class="tabs" aria-label="Mode">
           <button type="button" data-mode="desk" aria-pressed="true">Review desk</button>
-          <button type="button" data-mode="minutes" aria-pressed="false">Next 15 minutes</button>
           <button type="button" data-mode="groups" aria-pressed="false">Who loses</button>
           <button type="button" data-mode="pilot" aria-pressed="false">Silent pilot</button>
           <button type="button" data-mode="value" aria-pressed="false">Resources</button>
@@ -59,18 +58,6 @@
             <figure>
               <svg class="chart" id="desk-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Review slots a day" aria-valuemin="0"></svg>
               <div class="tip" id="desk-tip" hidden></div>
-            </figure>
-          </div>
-
-          <div data-modes="minutes">
-            <dl class="stats">
-              <div><dt>Next 15 min (per 1,000)</dt><dd id="minutes-gain"></dd></div>
-              <div><dt>Last 15 min (per 1,000)</dt><dd id="minutes-last"></dd></div>
-              <div><dt>Reviews per extra death</dt><dd id="minutes-cost"></dd></div>
-            </dl>
-            <figure>
-              <svg class="chart" id="minutes-chart" viewBox="0 0 640 280" role="slider" tabindex="0" aria-label="Protected weekday minutes" aria-valuemin="0" aria-valuemax="1440"></svg>
-              <div class="tip" id="minutes-tip" hidden></div>
             </figure>
           </div>
 
