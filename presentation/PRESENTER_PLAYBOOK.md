@@ -73,7 +73,7 @@ Next, how did we build an honest score without peeking at the future?
 An admission score is only honest if it uses facts truly known at minute zero.
 
 [Point to the two cards on the right]
-Only two inputs have verified admission timing here: age, and which of the four ICU units the patient entered. Sex is kept strictly for fairness auditing and never enters the score. Everything measured later stays out: length of stay, labs, vitals, and severity scores like SAPS and SOFA, which are scored over the first 24 to 48 hours.
+We selected age and ICU unit as predictors; recorded gender was reserved for auditing and never enters the score. Everything measured later stays out: length of stay, labs, vitals, and severity scores like SAPS and SOFA, which are scored over the first 24 to 48 hours.
 
 [Point to the bar chart on the left]
 Look at the orange bar to see why this matters. A cheating model using only length of stay jumps from 0.654 to 0.785, where 0.50 is a coin flip. Even a clean random split cannot fix leakage because both halves hold finished charts. The lower teal score is the honest one you can actually run.
@@ -133,10 +133,10 @@ Remember too: these historical counts measure flags, not completed reviews, alon
 Option B fits 57 minutes on average, and most teams stop there. We stress-tested real days, and averages lie.
 
 [Point to the orange bars and top-right card]
-Arrivals come in waves. Across 3,650 simulated Riverbend days at 9.9 arrivals and four senior slots a day, Option B overflows on 34 percent of days, one in every three days. Overflow drops back to usual care, leaving 18 percent of flagged charts unreviewed within twenty-four hours. Actual early deaths reviewed fall from 33 to 27 of 54, just half, and under-65 capture drops to 15 percent.
+Arrivals come in waves. Across 3,650 simulated Riverbend days at 9.9 arrivals and four senior slots a day, Option B overflows on 34 percent of days, one in every three days. Overflow drops back to usual care, leaving 18 percent of flagged charts unreviewed within twenty-four hours. Projected early deaths reviewed fall from 33 to 27 of 54, just half, and under-65 capture drops to 15 percent.
 
 [Point to the teal bars and bottom-right card]
-Inside the exact same sixty minutes, a Daily Top-4 Queue fixes that: rank each day's admissions and review the top four. Overflow drops to zero by design, reviewed deaths rise to 31 of 54, 58 percent, and under-65 capture doubles to 31 percent, with the same net benefit though more reviews on quiet days.
+Inside the exact same sixty minutes, a Daily Top-4 Queue avoids that by design: rank each day's admissions and review the top four. It cannot overflow because it never picks more than four charts, which says nothing yet about real turnaround. Projected reviewed deaths rise to 31 of 54, 58 percent, and under-65 capture doubles to 31 percent, with the same net benefit though more reviews on quiet days.
 
 Because our dataset lacks calendar dates, the sealed test checks Option B while the silent pilot must test both rules side by side on real waves and real weekend staffing.
 
@@ -147,10 +147,10 @@ Because our dataset lacks calendar dates, the sealed test checks Option B while 
 Hospital management will naturally ask: what if we protect less than an hour, or more?
 
 [Point to the curve on the left]
-This curve tracks net benefit from under twenty senior minutes a day all the way to reviewing everyone at 149 minutes.
+This curve tracks net benefit, assuming every flag is reviewed, from under twenty senior minutes a day all the way to reviewing everyone at 149 minutes.
 
-[Point to the coral zone on the left]
-Below thirty minutes a day, ten to fifteen reviews per hundred, the Cox list scores below reviewing everyone. If Riverbend cannot protect at least thirty to sixty minutes, skip the score altogether.
+[Point to the first points on the left]
+At the five percent trade-off, the tested Cox lists at about sixteen and twenty-two minutes fell below reviewing everyone; the thirty-minute list was the first tested to exceed it. Budgets in between were not tested, so thirty minutes is not a proven minimum.
 
 [Point to the teal sweet spot at 60 minutes]
 Value climbs steeply to our sixty-minute budget and then flattens; spending 78 minutes under Option A buys almost no extra net benefit.
@@ -241,7 +241,7 @@ This is a tool to focus senior clinicians' time, never a replacement for their j
 
 1. **Why is your AUROC only 0.66?** Because we strictly blocked future information (labs, vitals, LOS) that does not exist at ICU admission; peeking at LOS fakes 0.79–0.85. The modest ceiling is itself the clinical finding: age and ICU unit alone carry limited power.
 2. **Your data exclude stays `<48h`, yet you project onto all 9.9 daily arrivals : isn't that inconsistent?** Yes, that's our #1 selection caveat: at admission you don't know who will stay 48 hours, so our staffing projection explicitly assumes unseen short stays are flagged at the same rate. That is exactly why Gate 2 is a silent pilot on *all consecutive* Riverbend admissions before spending senior hours.
-3. **Why did you switch capacity from 10/100 to 40/100?** The starter's 10/100 had no hospital source; modelling Riverbend on BIDMC (9.9 admissions/day, 15 min/review, 1 protected senior hour = 4 reviews/day) derives 40/100 transparently. And our budget sweep still shows that below ~30 min/day (10–15/100), a score fails to beat reviewing everyone.
+3. **Why did you switch capacity from 10/100 to 40/100?** The starter's 10/100 had no hospital source; modelling Riverbend on BIDMC (9.9 admissions/day, 15 min/review, 1 protected senior hour = 4 reviews/day) derives 40/100 transparently. At the 5% trade-off, the tested Cox lists at ~16 and ~22 minutes fell below review-all; the ~30-minute list was the first tested to exceed it (budgets in between were not tested).
 4. **If the Daily Top-4 Queue beats Option B on overflow and `<65` capture, why freeze Option B for the sealed test?** Because PhysioNet Set A has no admission calendar dates, so you cannot construct real hospital days to test a daily queue on the holdout. We freeze Option B's static cutoff (`6.74%`) for the sealed test and shadow-test both rules side by side in the silent pilot.
 5. **What hidden assumptions sit inside your daily simulator (`review_simulation.py`)?** Two key ones: once-daily batching (ranking a full day's arrivals during one daily review hour, rather than first-come-first-served) and equal 60-minute weekend staffing. If weekends have lighter coverage, real overflow will exceed 34%.
 6. **Why did `33 + 20` not equal `54` in an earlier draft?** Rounding: on validation (n=781, 42 deaths = 53.8/1,000), Option B flags 26 deaths (`33.3/1,000`) and misses 16 (`20.5/1,000`); `33.3 + 20.5 = 53.8 ≈ 54`. Showing 1 decimal keeps the arithmetic transparent.
