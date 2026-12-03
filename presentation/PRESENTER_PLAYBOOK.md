@@ -261,7 +261,7 @@ Open `review_desk/index.html` in a browser tab before presenting (works 100% off
 - **Review desk:** live daily overflow & flags-per-day histogram (drag slots with mouse or arrow keys).
 - **Next 15 minutes:** marginal deaths reviewed per 1,000 for each extra 15-minute block.
 - **Who loses:** compares early-death review share across age, ICU type, and gender between two budgets.
-- **Silent pilot:** compares the same senior hour with and without the score. Over a 150-day pilot the list reaches ~16 early deaths against ~11 for charts picked without the score (about 18 more a year); showing that gain needs ~293 days of silent logging (80% power). Hover a day to show that day's ranked list and who died.
+- **Silent pilot:** compares the same senior hour with and without the score. Over a 150-day pilot, ~16 patients who went on to die by day 7 get a senior review with the score, against ~11 with charts picked without it (about 18 more a year); showing that gain needs ~293 days of silent logging (80% power). Hover a day to show that day's ranked list and who died.
 
 ### Status After PRs #1-#12 Merged on `main` (3 Dec 2026)
 
