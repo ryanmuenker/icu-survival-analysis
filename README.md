@@ -27,6 +27,7 @@ Select **Python (icu-review)**, leave `FINAL_RELEASE = False` in Step 2, then **
 | `calibration_decisions.py` | Development analyses for Steps 11–12: calibration summaries and a cross-fitted recalibration check, threshold and capacity tables, a sweep of what each amount of senior time buys, and decision curves for every candidate. Training and validation only. |
 | `review_simulation.py` | Step 12 day-by-day projection: Poisson admissions resampled from evaluated stays, a fixed number of senior review slots, and either a cut-off with overflow to usual care or a daily top-k queue. Reports days over capacity and flags not reviewed within 24 hours. `review_desk/simulator.js` mirrors it; change both together. |
 | `review_desk/` | Riverbend Review Desk: a browser planning tool built on the same simulator (see below). |
+| `presentation/` | Final clinician briefing (`riverbend_icu_briefing.pptx` and interactive `riverbend_icu_briefing.html`) with word-for-word spoken scripts and [PRESENTER_PLAYBOOK.md](presentation/PRESENTER_PLAYBOOK.md). |
 | `MODEL_CARD.md` | One clinician-facing handoff, following the supplied eight-section template. Distinguishes planned use from demonstrated performance. |
 | [open_decisions.md](open_decisions.md) | Group meeting guide: choices to challenge, validation evidence, alternatives and a dated decision log for sign-off before the holdout. |
 | `data/` | Generated and ignored: checked source archive, `split_manifest.csv` (stay ID and split only) and its SHA-256 sidecar. No manual data download required. |
