@@ -302,7 +302,7 @@
       return `<li class="chip${state}${died ? " died" : ""}">${number(100 * pool.risk[stay], 1)}% · ${band} · ${escapeHtml(unit)}${died ? " †" : ""}</li>`;
     });
     setText("pilot-day-title", `Day ${index + 1}: ${slotCount(day.stays.length, "arrival")}, ${slotCount(day.slots, "slot")}, `
-      + `${slotCount(deaths, "early death")}, ${reached} on the list`);
+      + `${deaths} died by day 7, ${reached} of them on the list`);
     $("pilot-day-list").innerHTML = chips.join("") || '<li class="chip">No arrivals</li>';
   }
 
@@ -320,8 +320,8 @@
     setText("pilot-gain", noSlots ? "–" : `${signed(gain, 0)}${baseline > 0 ? ` (${number(reached / baseline, 1)}×)` : ""}`);
     let note = "No review slots: the list is empty, so the score has nothing to add.";
     if (!noSlots) {
-      note = `Over ${whole(days)} days the list would reach ${whole(reached)} early deaths, against ${whole(baseline)} if the same `
-        + `hour went to charts picked without the score: about ${whole(rates.perDay * 365)} more a year. `
+      note = `Over ${whole(days)} days, ${whole(reached)} patients who went on to die by day 7 would get a senior review, against `
+        + `${whole(baseline)} if the same hour went to charts picked without the score: about ${whole(rates.perDay * 365)} more a year. `
         + (Number.isFinite(rates.proofDays)
           ? `A silent pilot needs about ${whole(rates.proofDays)} days to show this gain (80% power). `
           : "Here the list does not beat unscored picks, so a pilot could not show a gain. ")
@@ -364,10 +364,10 @@
       text(x(days) + (labelFits ? 8 : -8), top + 4, `${whole(days)}-day pilot`, labelFits ? "start" : "end", "label"),
       `<circle cx="${x(days)}" cy="${y(reached)}" r="4.5" class="current"/>`,
       `<g class="guide" id="pilot-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
-      text(left, 12, "Early deaths reached (48 h+ stays)"), text((left + right) / 2, 274, "Pilot day", "middle"));
+      text(left, 12, "Reviewed patients who died by day 7 (48 h+ stays)"), text((left + right) / 2, 274, "Pilot day", "middle"));
     pilotSvg.innerHTML = parts.join("");
     pilotSvg.setAttribute("aria-valuenow", String(days));
-    pilotSvg.setAttribute("aria-valuetext", `${whole(days)}-day pilot; ${whole(reached)} early deaths reached against ${whole(baseline)} without the score`);
+    pilotSvg.setAttribute("aria-valuetext", `${whole(days)}-day pilot; ${whole(reached)} reviewed patients died by day 7, against ${whole(baseline)} without the score`);
     const firstHit = result.trace.slice(0, days).findIndex((day) => day.stays.slice(0, day.reviewed).some((stay) => pool.died[stay] === 1));
     pilotState = { x, y, xMax, end, days, series, trace: result.trace, defaultDay: Math.max(firstHit, 0) };
     renderDay(pilotState.trace, pilotState.defaultDay);
