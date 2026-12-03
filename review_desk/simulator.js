@@ -41,6 +41,7 @@
 
   function simulate(pool, settings) {
     const { risk, died } = pool;
+    const inHospital = pool.diedInHospital;
     const groups = pool.groups || {};
     const {
       rule, cutoff, admissionsPerDay, minutesPerReview, seniorMinutesWeekday, seniorMinutesWeekend,
@@ -51,7 +52,10 @@
     const weekendSlots = Math.floor(seniorMinutesWeekend / minutesPerReview);
     const slotsByDay = [weekdaySlots, weekdaySlots, weekdaySlots, weekdaySlots, weekdaySlots, weekendSlots, weekendSlots];
     const draw = randomStream(seed);
-    const totals = { admissions: 0, deaths: 0, flagged: 0, flaggedDeaths: 0, reviewed: 0, reviewedDeaths: 0, daysOver: 0, slots: 0 };
+    const totals = {
+      admissions: 0, deaths: 0, flagged: 0, flaggedDeaths: 0, reviewed: 0, reviewedDeaths: 0, daysOver: 0, slots: 0,
+      hospitalDeaths: 0, reviewedHospitalDeaths: 0,
+    };
     const groupTotals = {};
     for (const [name, group] of Object.entries(groups)) {
       groupTotals[name] = group.labels.map(() => [0, 0, 0]);
@@ -87,6 +91,10 @@
           if (flaggedSet.has(position)) totals.flaggedDeaths += 1;
           if (reviewed.has(position)) totals.reviewedDeaths += 1;
         }
+        if (inHospital && inHospital[index] === 1) {
+          totals.hospitalDeaths += 1;
+          if (reviewed.has(position)) totals.reviewedHospitalDeaths += 1;
+        }
         for (const [name, group] of Object.entries(groups)) {
           const counts = groupTotals[name][group.codes[index]];
           counts[0] += 1;
@@ -117,6 +125,8 @@
       "share of deaths reviewed within 24 h": deaths ? reviewedDeaths / deaths : NaN,
       "net benefit of reviews": admissions ? (reviewedDeaths - odds * (reviewed - reviewedDeaths)) / admissions : NaN,
       "net benefit of reviewing everyone": admissions ? (deaths - odds * (admissions - deaths)) / admissions : NaN,
+      "hospital deaths per 1,000 stays": totals.hospitalDeaths * per1000,
+      "hospital deaths reviewed within 24 h per 1,000 stays": totals.reviewedHospitalDeaths * per1000,
     };
     const byGroup = [];
     for (const [name, group] of Object.entries(groups)) {

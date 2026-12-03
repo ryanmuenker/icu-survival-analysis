@@ -40,6 +40,7 @@ def main():
         "validation": {
             "risk": [round(float(value), 6) for value in cox_death_risk(models, xv, HORIZON_DAYS)],
             "died": val.death_by_day7.astype(int).tolist(),
+            "diedInHospital": val.event_type.eq(1).astype(int).tolist(),
             "groups": {
                 "Age band": coded(np.where(val.Age < 65, "Under 65", "65 and over").tolist()),
                 "ICU type": coded(service.tolist()),
@@ -60,7 +61,7 @@ def main():
             "shareStaying48Hours": 50,
             "pilotDays": 150,
             "seniorCostPerHour": 230,
-            "reviewEffectPercent": 1,
+            "reviewEffectPercent": 13,
             "healthyYearsPerDeath": 3,
             "days": 3650,
             "seed": SPLIT_SEED,

@@ -21,6 +21,7 @@
   const maxPilotDays = 1095;
   const healthyYearWorth = [100000, 150000];
   const icuDayCost = { full: 4300, avoidable: 750 };
+  const preventableShare = 3.1;
   const icuShort = { "Cardiac surgery recovery": "CSRU", "Coronary care": "CCU", "Medical ICU": "MICU", "Surgical ICU": "SICU" };
   const maxSweepPoints = 20;
   const view = { width: 640, height: 280 };
@@ -45,7 +46,9 @@
   const money = (value) => {
     if (!Number.isFinite(value)) return "–";
     const size = Math.abs(value);
-    return `${value < 0 ? "−" : ""}$${whole(size >= 10000 ? Math.round(size / 1000) * 1000 : size)}`;
+    const sign = value < 0 ? "−" : "";
+    if (size >= 1e6) return `${sign}$${number(size / 1e6, 1)}M`;
+    return `${sign}$${whole(size >= 10000 ? Math.round(size / 1000) * 1000 : size)}`;
   };
   const axisMoney = (value) => {
     const size = Math.abs(value);
@@ -397,9 +400,12 @@
     const hours = (5 * values.seniorMinutesWeekday + 2 * values.seniorMinutesWeekend) / 7 * 365 / 60;
     const cost = hours * rate;
     const reviewsYear = result.summary["reviews per day"] * 365;
-    const reached = found(result) / 1000 * result.summary["admissions per day"] * 365 * share;
-    const unscored = result.summary["deaths per 1,000 stays"] / 1000 * reviewsYear * share;
-    const scoreHours = reviewsYear * (reached / unscored - 1) * values.minutesPerReview / 60;
+    const perYear = result.summary["admissions per day"] * 365 * share / 1000;
+    const early = found(result) * perYear;
+    const earlyUnscored = result.summary["deaths per 1,000 stays"] / 1000 * reviewsYear * share;
+    const scoreHours = reviewsYear * (early / earlyUnscored - 1) * values.minutesPerReview / 60;
+    const reached = result.summary["hospital deaths reviewed within 24 h per 1,000 stays"] * perYear;
+    const unscored = result.summary["hospital deaths per 1,000 stays"] / 1000 * reviewsYear * share;
     const effect = values.reviewEffectPercent;
     const years = values.healthyYearsPerDeath;
     const [worthLow, worthHigh] = healthyYearWorth;
@@ -411,6 +417,7 @@
       : "–";
     const signedMoney = (value) => `${value > 0 ? "+" : ""}${money(value)}`;
     const oneDecimal = (value) => number(value, 1);
+    const smallPercent = (value) => number(value, value < 1 ? 2 : 1);
     const worthText = `${money(worthLow)}–${whole(worthHigh)}`;
     const effectText = String(Number(effect.toFixed(2)));
     const lifeYears = averted(effect) * years;
@@ -420,14 +427,16 @@
       ["Protected senior time", `${whole(hours)} h × ${money(rate)}`, money(cost), true],
       ["Cost per review", `${whole(reviewsYear)} reviews`, money(cost / reviewsYear)],
       ["What the time reaches"],
-      ["Reviewed patients who die by day 7", `${whole(unscored)} without the score`, whole(reached)],
+      ["Reviewed patients who die by day 7", `${whole(earlyUnscored)} without the score`, whole(early)],
+      ["Reviewed patients who die in hospital", `${whole(unscored)} without the score`, whole(reached)],
       ["Senior time the score is worth", `${whole(scoreHours)} h × ${money(rate)}`, money(scoreHours * rate)],
-      [`If reviews prevent ${effectText}% of those deaths`],
+      [`If reviews prevent ${effectText}% of those in-hospital deaths`],
       ["Deaths averted", `${whole(reached)} × ${effectText}%`, oneDecimal(averted(effect))],
       ["Value of the health gained", `${oneDecimal(lifeYears)} life-years × ${worthText}`, span(lifeYears * worthLow, lifeYears * worthHigh, money, " to ")],
       ["Net value", "health gained − cost", span(net(effect, worthLow), net(effect, worthHigh), signedMoney, " to "), true],
+      [`Deaths averted at ${preventableShare}%`, "share of deaths judged preventable", oneDecimal(averted(preventableShare))],
       ["Break-even"],
-      ["Deaths to prevent", every === "–" ? "" : `one every ${every}`, span(breakEven(worthHigh), breakEven(worthLow), oneDecimal, "–", "%")],
+      ["Deaths to prevent", every === "–" ? "" : `one every ${every}`, span(breakEven(worthHigh), breakEven(worthLow), smallPercent, "–", "%")],
       ["ICU days to repay it in cash", `at ${money(icuDayCost.full)} full / ${money(icuDayCost.avoidable)} avoidable a day`,
         `${whole(cost / icuDayCost.full)} / ${whole(cost / icuDayCost.avoidable)}`],
     ];
@@ -468,7 +477,7 @@
     parts.push(line(x(effect), top - 6, x(effect), bottom, "limit"),
       text(x(effect) + (labelFits ? 8 : -8), top + 4, `${effectText}% assumed`, labelFits ? "start" : "end", "label"),
       `<circle cx="${x(effect)}" cy="${y(net(effect, worthLow))}" r="4.5" class="current"/>`,
-      paysBack ? text(x(breakEven(worthLow)) + 8, y(0) + 15, `pays for itself from ${span(breakEven(worthHigh), breakEven(worthLow), oneDecimal, "–", "%")}`, "start", "label halo") : "",
+      paysBack ? text(x(breakEven(worthLow)) + 8, y(0) + 15, `pays for itself from ${span(breakEven(worthHigh), breakEven(worthLow), smallPercent, "–", "%")}`, "start", "label halo") : "",
       `<g class="guide" id="value-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
       text(left, 10, "Net value a year (health gained minus cost)"),
       text((left + right) / 2, 188, "Share of those deaths a review prevents (%)", "middle"));
