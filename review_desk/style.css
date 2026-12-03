@@ -57,7 +57,7 @@ figcaption, .note { margin: 14px 0 0; font-size: 0.8125rem; color: #666; }
 .chart:focus-visible { outline: 2px solid #111; outline-offset: 6px; border-radius: 4px; }
 #desk-chart { touch-action: pan-y; }
 #desk-chart.near-line, #desk-chart.dragging { cursor: ew-resize; }
-#minutes-chart { cursor: pointer; }
+#minutes-chart, #pilot-chart { cursor: pointer; }
 .chart.is-hovering .bar:not(.active) { opacity: 0.35; }
 .chart .bar.active { stroke: #111; stroke-width: 1.5; }
 .chart .knob { fill: #fff; stroke: #111; stroke-width: 1.5; }
@@ -74,6 +74,7 @@ figcaption, .note { margin: 14px 0 0; font-size: 0.8125rem; color: #666; }
 .chart .limit { stroke: #111; stroke-width: 1; stroke-dasharray: 4 4; }
 .chart .ceiling { stroke: #bbb; stroke-width: 1; stroke-dasharray: 2 4; }
 .chart .curve { fill: none; stroke: #111; stroke-width: 2; stroke-linejoin: round; }
+.chart .curve.secondary { stroke: #aaa; }
 .chart .point { fill: #111; }
 .chart .current { fill: #fff; stroke: #111; stroke-width: 2; }
 

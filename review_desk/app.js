@@ -12,6 +12,8 @@
   const minutesSvg = document.getElementById("minutes-chart");
   const deskTip = document.getElementById("desk-tip");
   const minutesTip = document.getElementById("minutes-tip");
+  const pilotSvg = document.getElementById("pilot-chart");
+  const pilotTip = document.getElementById("pilot-tip");
   const totalDeaths = pool.died.reduce((sum, value) => sum + value, 0);
   const prevalence = totalDeaths / pool.died.length;
   const z = 1.959963984540054;
@@ -24,6 +26,7 @@
   let timer = null;
   let deskState = null;
   let minutesState = null;
+  let pilotState = null;
   let dragging = false;
 
   const $ = (id) => document.getElementById(id);
@@ -247,22 +250,87 @@
     $("groups-rows").innerHTML = rows.join("");
   }
 
+  function precisionPoints(count) {
+    return count > 0 ? 100 * z * Math.sqrt(planningShare * (1 - planningShare) / count) : Infinity;
+  }
+
   function renderPilot(values) {
-    const reviewsNobody = slotsFor(values, values.seniorMinutesWeekday) === 0 && slotsFor(values, values.seniorMinutesWeekend) === 0;
+    const result = simulateAt(values, values.seniorMinutesWeekday);
+    const reviewsNobody = result.weekdaySlots === 0 && result.weekendSlots === 0;
+    const queue = values.rule === "queue";
     const averageAdmissions = values.admissionsPerDay * (5 + 2 * values.weekendAdmissionPercent / 100) / 7;
-    const eligiblePerDay = averageAdmissions * values.shareStaying48Hours / 100;
-    const deathsPerDay = eligiblePerDay * prevalence;
-    const halfWidth = values.pilotPrecisionPoints / 100;
-    const deathsNeeded = reviewsNobody ? 0 : Math.ceil(z * z * planningShare * (1 - planningShare) / (halfWidth * halfWidth));
-    const targetDays = Math.ceil(values.pilotTargetDeaths / deathsPerDay);
-    const precisionDays = Math.ceil(deathsNeeded / deathsPerDay);
-    const pilotDays = Math.max(targetDays, precisionDays);
-    setText("pilot-days", `${whole(pilotDays)} days`);
-    setText("pilot-deaths", whole(pilotDays * deathsPerDay));
-    setText("pilot-note", reviewsNobody
-      ? `No review slots · ${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths`
-      : `${whole(targetDays)} days to see ${whole(values.pilotTargetDeaths)} early deaths · `
-        + `${whole(precisionDays)} days for ±${number(values.pilotPrecisionPoints, 0)} points`);
+    const deathsPerDay = averageAdmissions * values.shareStaying48Hours / 100 * prevalence;
+    const days = values.pilotDays;
+    const target = values.pilotPrecisionPoints;
+    const countNeeded = Math.ceil(z * z * planningShare * (1 - planningShare) / (target / 100) ** 2);
+    const deathDays = Math.ceil(countNeeded / deathsPerDay);
+    const workloadDays = Math.ceil(countNeeded);
+    const deaths = days * deathsPerDay;
+    const flags = days * result.summary["flags per day"];
+    setText("pilot-deaths", whole(deaths));
+    setText("pilot-death-precision", reviewsNobody ? "–" : `±${number(precisionPoints(deaths), 0)}`);
+    setText("pilot-day-precision", queue ? "–" : `±${number(precisionPoints(days), 0)}`);
+    let note;
+    if (reviewsNobody) {
+      note = `No review slots: nobody would be reviewed, so there is no share of early deaths to measure. `
+        + `About ${whole(deaths)} early deaths would occur in ${whole(days)} days.`;
+    } else if (queue) {
+      note = `In ${whole(days)} days: about ${whole(deaths)} early deaths and ${whole(flags)} flags logged. The daily queue `
+        + `never overflows, so only the share of early deaths reached needs measuring: ±${number(precisionPoints(deaths), 0)} `
+        + `points now, ±${number(target, 0)} after ${whole(deathDays)} days.`;
+    } else {
+      note = `In ${whole(days)} days: about ${whole(deaths)} early deaths and ${whole(flags)} flags logged. Days over capacity `
+        + `are pinned down to ±${number(precisionPoints(days), 0)} points, but the share of early deaths the list reaches only `
+        + `to ±${number(precisionPoints(deaths), 0)}. ±${number(target, 0)} points needs ${whole(workloadDays)} days for `
+        + `workload and ${whole(deathDays)} days for deaths.`;
+    }
+    setText("pilot-note", note);
+
+    const { left, right, top, bottom } = frame;
+    const yMax = 40;
+    const xScale = niceScale(Math.max(days, reviewsNobody ? workloadDays : deathDays, 120) * 1.15);
+    const xMax = xScale.top;
+    const x = (d) => left + d / xMax * (right - left);
+    const y = (points) => bottom - Math.min(points, yMax) / yMax * (bottom - top);
+    const countAt = (points) => z * z * planningShare * (1 - planningShare) / (points / 100) ** 2;
+    const path = (rate) => {
+      const start = countAt(yMax) / rate;
+      return Array.from({ length: 161 }, (_, i) => start + i * (xMax - start) / 160)
+        .map((d) => `${x(d)},${y(precisionPoints(d * rate))}`).join(" ");
+    };
+    const parts = [];
+    for (let tick = 0; tick <= yMax; tick += 10) {
+      parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, `±${tick}`, "end"));
+    }
+    for (let tick = 0; tick <= xMax + 1e-9; tick += xScale.step) {
+      parts.push(text(x(tick), bottom + 20, String(Math.round(tick)), "middle"));
+    }
+    parts.push(line(left, bottom, right, bottom, "axis"), line(left, y(target), right, y(target), "ceiling"),
+      text(left + 6, y(target) - 6, `±${number(target, 0)} target`, "start"));
+    if (!queue) {
+      parts.push(`<polyline points="${path(1)}" class="curve secondary"/>`,
+        `<circle cx="${x(workloadDays)}" cy="${y(target)}" r="3.5" class="point"/>`,
+        text(x(workloadDays), y(target) + 16, `${whole(workloadDays)} d`, "middle", "label"),
+        text(right, y(precisionPoints(xMax)) + 16, "Days over capacity", "end"));
+    }
+    if (!reviewsNobody) {
+      const labelLevel = Math.min(target + 14, yMax - 6);
+      const labelX = x(countAt(labelLevel) / deathsPerDay) + 8;
+      const fits = labelX + 190 <= right;
+      parts.push(`<polyline points="${path(deathsPerDay)}" class="curve"/>`,
+        `<circle cx="${x(deathDays)}" cy="${y(target)}" r="3.5" class="point"/>`,
+        text(x(deathDays), y(target) - 10, `${whole(deathDays)} d`, "middle", "label"),
+        text(fits ? labelX : right, y(labelLevel) - 4, "Share of early deaths reached", fits ? "start" : "end", "label"));
+    }
+    const pilotLabelFits = x(days) + 96 <= right;
+    parts.push(line(x(days), top - 8, x(days), bottom, "limit"),
+      text(x(days) + (pilotLabelFits ? 8 : -8), top + 12, `${whole(days)}-day pilot`, pilotLabelFits ? "start" : "end", "label"),
+      `<g class="guide" id="pilot-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
+      text(left, 12, "Uncertainty (± percentage points)"), text((left + right) / 2, 274, "Pilot length (days)", "middle"));
+    pilotSvg.innerHTML = parts.join("");
+    pilotSvg.setAttribute("aria-valuenow", String(days));
+    pilotSvg.setAttribute("aria-valuetext", `${whole(days)}-day pilot; about ${whole(deaths)} early deaths`);
+    pilotState = { x, y, xMax, days, deathsPerDay, reviewsNobody, queue };
   }
 
   const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
@@ -273,9 +341,11 @@
     results.classList.toggle("is-stale", !valid);
     hideDeskHover();
     hideMinutesHover();
+    hidePilotHover();
     if (!valid) {
       deskState = null;
       minutesState = null;
+      pilotState = null;
       return;
     }
     renderers[mode](values);
@@ -379,7 +449,7 @@
     guide.setAttribute("visibility", "visible");
     const detail = row.minutes === minutesState.current
       ? "Current budget"
-      : `${signed(row.value - minutesState.currentValue)} vs now · click to use`;
+      : `${signed(row.value - minutesState.currentValue)} vs now · click to set ${row.minutes} min`;
     placeTip(minutesTip, minutesSvg, gx, gy - 6, `<strong>${row.minutes} min</strong> · ${number(row.value)} per 1,000<br>${detail}`);
   }
 
@@ -417,6 +487,62 @@
     if (!minutesState || !step) return;
     event.preventDefault();
     setWeekdayMinutes(minutesState.current + 15 * step);
+  });
+
+  function setPilotDays(days) {
+    const input = form.elements.namedItem("pilotDays");
+    const target = Math.min(Math.max(Math.round(days), Number(input.min)), Number(input.max));
+    if (target === input.valueAsNumber) return;
+    input.value = target;
+    clearTimeout(timer);
+    update();
+  }
+
+  function hidePilotHover() {
+    pilotTip.hidden = true;
+    const guide = document.getElementById("pilot-guide");
+    if (guide) guide.setAttribute("visibility", "hidden");
+  }
+
+  function pilotDayAt(event) {
+    const point = toView(pilotSvg, event);
+    const raw = (point.x - frame.left) / (frame.right - frame.left) * pilotState.xMax;
+    return Math.min(Math.max(Math.round(raw / 5) * 5, 7), 1095);
+  }
+
+  function hoverPilot(event) {
+    if (!pilotState) return;
+    const day = pilotDayAt(event);
+    const { x, y, deathsPerDay, reviewsNobody, queue } = pilotState;
+    const deaths = day * deathsPerDay;
+    const gx = x(day);
+    const gy = y(reviewsNobody ? precisionPoints(day) : precisionPoints(deaths));
+    const guide = document.getElementById("pilot-guide");
+    const [rule, dot] = guide.children;
+    rule.setAttribute("x1", gx);
+    rule.setAttribute("x2", gx);
+    dot.setAttribute("cx", gx);
+    dot.setAttribute("cy", gy);
+    guide.setAttribute("visibility", "visible");
+    const detail = [];
+    if (!reviewsNobody) detail.push(`deaths ±${number(precisionPoints(deaths), 0)}`);
+    if (!queue) detail.push(`overflow ±${number(precisionPoints(day), 0)}`);
+    placeTip(pilotTip, pilotSvg, gx, gy - 6, `<strong>${whole(day)} days</strong> · ${whole(deaths)} early deaths<br>`
+      + `${detail.join(" · ")}${day === pilotState.days ? "" : ` · click to set ${whole(day)}-day pilot`}`);
+  }
+
+  pilotSvg.addEventListener("pointermove", hoverPilot);
+  pilotSvg.addEventListener("pointerleave", hidePilotHover);
+  pilotSvg.addEventListener("click", (event) => {
+    if (!pilotState) return;
+    setPilotDays(pilotDayAt(event));
+    hoverPilot(event);
+  });
+  pilotSvg.addEventListener("keydown", (event) => {
+    const step = arrowStep(event);
+    if (!pilotState || !step) return;
+    event.preventDefault();
+    setPilotDays(pilotState.days + 30 * step);
   });
 
   form.addEventListener("input", () => {

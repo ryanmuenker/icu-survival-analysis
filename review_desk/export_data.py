@@ -58,7 +58,7 @@ def main():
             "unnecessaryReviewsPerDeath": 19,
             "comparisonMinutes": 30,
             "shareStaying48Hours": 50,
-            "pilotTargetDeaths": 40,
+            "pilotDays": 90,
             "pilotPrecisionPoints": 10,
             "days": 3650,
             "seed": SPLIT_SEED,
