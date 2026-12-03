@@ -18,6 +18,7 @@
           <button type="button" data-mode="minutes" aria-pressed="false">Next 15 minutes</button>
           <button type="button" data-mode="groups" aria-pressed="false">Who loses</button>
           <button type="button" data-mode="pilot" aria-pressed="false">Silent pilot</button>
+          <button type="button" data-mode="value" aria-pressed="false">Resources</button>
         </nav>
       </header>
 
@@ -38,8 +39,11 @@
           <div class="group" data-modes="groups">
             <label>Compare at min<input name="comparisonMinutes" type="number" min="0" max="1440" step="any"></label>
           </div>
-          <div class="group" data-modes="pilot">
-            <label>Pilot days<input name="pilotDays" type="number" min="7" max="1095" step="1"></label>
+          <div class="group" data-modes="pilot value">
+            <label data-modes="pilot">Pilot days<input name="pilotDays" type="number" min="7" max="1095" step="1"></label>
+            <label data-modes="value">Senior $ / hour<input name="seniorCostPerHour" type="number" min="1" max="5000" step="any"></label>
+            <label data-modes="value">Deaths prevented %<input name="reviewEffectPercent" type="number" min="0" max="100" step="any"></label>
+            <label data-modes="value">Healthy years each<input name="healthyYearsPerDeath" type="number" min="0.1" max="50" step="any"></label>
             <label>48 h+ stays %<input name="shareStaying48Hours" type="number" min="1" max="100" step="any"></label>
           </div>
           <button type="button" class="reset" id="reset">Reset</button>
@@ -100,6 +104,24 @@
               <p class="legend"><span class="chip reviewed">on the list</span><span class="chip overflow">flagged, no slot</span><span class="chip">not flagged</span><span>† died by day 7</span></p>
             </div>
             <p class="note" id="pilot-note"></p>
+          </div>
+
+          <div data-modes="value">
+            <table class="sheet">
+              <thead>
+                <tr>
+                  <th scope="col">Cost sheet, per year</th>
+                  <th scope="col">Basis</th>
+                  <th scope="col">Amount</th>
+                </tr>
+              </thead>
+              <tbody id="value-rows"></tbody>
+            </table>
+            <figure>
+              <svg class="chart" id="value-chart" viewBox="0 0 640 192" role="slider" tabindex="0" aria-label="Share of deaths a review prevents, percent" aria-valuemin="0" aria-valuemax="100"></svg>
+              <div class="tip" id="value-tip" hidden></div>
+            </figure>
+            <p class="note">Estimates, not measurements: no study measures what a second chart review changes. Deaths are counted in stays of 48 hours or more.</p>
           </div>
         </section>
       </div>

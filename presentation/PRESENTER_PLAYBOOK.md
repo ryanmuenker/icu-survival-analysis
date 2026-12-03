@@ -257,11 +257,12 @@ This is a tool to focus senior clinicians' time, never a replacement for their j
 ## 5. Live Q&A Tool (`review_desk/index.html`) & Remaining Pre-Submission Gate
 
 ### Live Interactive Companion for Q&A: Riverbend Review Desk
-Open `review_desk/index.html` in a browser tab before presenting (works 100% offline, mirrors `review_simulation.py` identically). If Professor Ivan asks *"what if weekends only have 30 minutes?"*, *"how long must the silent pilot run?"*, or *"what does 15 extra minutes buy?"*, you can show the exact answer live across four tabs:
+Open `review_desk/index.html` in a browser tab before presenting (works 100% offline, mirrors `review_simulation.py` identically). If Professor Ivan asks *"what if weekends only have 30 minutes?"*, *"how long must the silent pilot run?"*, or *"what does 15 extra minutes buy?"*, you can show the exact answer live across five tabs:
 - **Review desk:** live daily overflow & flags-per-day histogram (drag slots with mouse or arrow keys).
 - **Next 15 minutes:** marginal deaths reviewed per 1,000 for each extra 15-minute block.
 - **Who loses:** compares early-death review share across age, ICU type, and gender between two budgets.
 - **Silent pilot:** compares the same senior hour with and without the score. Over a 150-day pilot, ~16 patients who went on to die by day 7 get a senior review with the score, against ~11 with charts picked without it (about 18 more a year); showing that gain needs ~293 days of silent logging (80% power). Hover a day to show that day's ranked list and who died.
+- **Resources:** what-if cost against benefit. One protected hour costs ~$84,000 a year (~$73 a review); it pays for itself, at $100,000–150,000 per healthy life-year, if reviews prevent ~0.4–0.6% of the ~49 reviewed patients a year who die by day 7 (one death every 4–5 years). In cash alone it is a cost unless reviews shorten ICU stays. Estimates, never a claim of lives saved.
 
 ### Status After PRs #1-#12 Merged on `main` (3 Dec 2026)
 

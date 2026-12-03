@@ -14,19 +14,25 @@
   const minutesTip = document.getElementById("minutes-tip");
   const pilotSvg = document.getElementById("pilot-chart");
   const pilotTip = document.getElementById("pilot-tip");
+  const valueSvg = document.getElementById("value-chart");
+  const valueTip = document.getElementById("value-tip");
   const z = 1.959963984540054;
   const powerZ = 0.8416212335729143;
   const maxPilotDays = 1095;
+  const healthyYearWorth = [100000, 150000];
+  const icuDayCost = { full: 4300, avoidable: 750 };
   const icuShort = { "Cardiac surgery recovery": "CSRU", "Coronary care": "CCU", "Medical ICU": "MICU", "Surgical ICU": "SICU" };
   const maxSweepPoints = 20;
   const view = { width: 640, height: 280 };
   const frame = { left: 48, right: 628, top: 24, bottom: 236 };
+  const valueFrame = { left: 64, right: 628, top: 22, bottom: 150 };
   const cache = new Map();
   let mode = "desk";
   let timer = null;
   let deskState = null;
   let minutesState = null;
   let pilotState = null;
+  let valueState = null;
   let dragging = false;
 
   const $ = (id) => document.getElementById(id);
@@ -36,6 +42,17 @@
     ? value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })
     : "–";
   const whole = (value) => Number.isFinite(value) ? Math.round(value).toLocaleString("en-US") : "–";
+  const money = (value) => {
+    if (!Number.isFinite(value)) return "–";
+    const size = Math.abs(value);
+    return `${value < 0 ? "−" : ""}$${whole(size >= 10000 ? Math.round(size / 1000) * 1000 : size)}`;
+  };
+  const axisMoney = (value) => {
+    const size = Math.abs(value);
+    if (!size) return "$0";
+    const label = size >= 1e6 ? `${Number((size / 1e6).toFixed(2))}M` : size >= 1000 ? `${Math.round(size / 1000)}k` : whole(size);
+    return `${value < 0 ? "−" : ""}$${label}`;
+  };
   const percent = (value, digits = 0) => Number.isFinite(value) ? `${number(100 * value, digits)}%` : "–";
   const share = (value) => {
     if (!Number.isFinite(value)) return "–";
@@ -60,7 +77,7 @@
   }
 
   function sync() {
-    for (const node of document.querySelectorAll("[data-modes]")) node.hidden = node.dataset.modes !== mode;
+    for (const node of document.querySelectorAll("[data-modes]")) node.hidden = !node.dataset.modes.split(" ").includes(mode);
     for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
     $("threshold-field").hidden = form.elements.namedItem("rule").value !== "threshold";
   }
@@ -373,7 +390,95 @@
     renderDay(pilotState.trace, pilotState.defaultDay);
   }
 
-  const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot };
+  function renderValue(values) {
+    const result = simulateAt(values, values.seniorMinutesWeekday);
+    const share = values.shareStaying48Hours / 100;
+    const rate = values.seniorCostPerHour;
+    const hours = (5 * values.seniorMinutesWeekday + 2 * values.seniorMinutesWeekend) / 7 * 365 / 60;
+    const cost = hours * rate;
+    const reviewsYear = result.summary["reviews per day"] * 365;
+    const reached = found(result) / 1000 * result.summary["admissions per day"] * 365 * share;
+    const unscored = result.summary["deaths per 1,000 stays"] / 1000 * reviewsYear * share;
+    const scoreHours = reviewsYear * (reached / unscored - 1) * values.minutesPerReview / 60;
+    const effect = values.reviewEffectPercent;
+    const years = values.healthyYearsPerDeath;
+    const [worthLow, worthHigh] = healthyYearWorth;
+    const averted = (prevented) => reached * prevented / 100;
+    const net = (prevented, worth) => averted(prevented) * years * worth - cost;
+    const breakEven = (worth) => cost / (reached * years * worth) * 100;
+    const span = (low, high, format, join, suffix = "") => Number.isFinite(low) && Number.isFinite(high)
+      ? `${format(low)}${join}${format(high)}${suffix}`
+      : "–";
+    const signedMoney = (value) => `${value > 0 ? "+" : ""}${money(value)}`;
+    const oneDecimal = (value) => number(value, 1);
+    const worthText = `${money(worthLow)}–${whole(worthHigh)}`;
+    const effectText = String(Number(effect.toFixed(2)));
+    const lifeYears = averted(effect) * years;
+    const every = span(years * worthLow / cost, years * worthHigh / cost, oneDecimal, "–", " years");
+    const sheet = [
+      ["Cost"],
+      ["Protected senior time", `${whole(hours)} h × ${money(rate)}`, money(cost), true],
+      ["Cost per review", `${whole(reviewsYear)} reviews`, money(cost / reviewsYear)],
+      ["What the time reaches"],
+      ["Reviewed patients who die by day 7", `${whole(unscored)} without the score`, whole(reached)],
+      ["Senior time the score is worth", `${whole(scoreHours)} h × ${money(rate)}`, money(scoreHours * rate)],
+      [`If reviews prevent ${effectText}% of those deaths`],
+      ["Deaths averted", `${whole(reached)} × ${effectText}%`, oneDecimal(averted(effect))],
+      ["Value of the health gained", `${oneDecimal(lifeYears)} life-years × ${worthText}`, span(lifeYears * worthLow, lifeYears * worthHigh, money, " to ")],
+      ["Net value", "health gained − cost", span(net(effect, worthLow), net(effect, worthHigh), signedMoney, " to "), true],
+      ["Break-even"],
+      ["Deaths to prevent", every === "–" ? "" : `one every ${every}`, span(breakEven(worthHigh), breakEven(worthLow), oneDecimal, "–", "%")],
+      ["ICU days to repay it in cash", `at ${money(icuDayCost.full)} full / ${money(icuDayCost.avoidable)} avoidable a day`,
+        `${whole(cost / icuDayCost.full)} / ${whole(cost / icuDayCost.avoidable)}`],
+    ];
+    $("value-rows").innerHTML = sheet.map(([label, basis, amount, total]) => basis === undefined
+      ? `<tr class="section"><th colspan="3" scope="colgroup">${escapeHtml(label)}</th></tr>`
+      : `<tr${total ? ' class="total"' : ""}><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(basis)}</td><td>${escapeHtml(amount)}</td></tr>`).join("");
+
+    const { left, right, top, bottom } = valueFrame;
+    const xScale = niceScale(Math.max(5, effect * 1.2));
+    const xMax = xScale.top;
+    const upside = Math.max(net(xMax, worthHigh), 0);
+    const ySpan = niceScale(upside + cost);
+    const yLow = -Math.ceil(cost / ySpan.step - 1e-9) * ySpan.step;
+    const yHigh = Math.max(Math.ceil(upside / ySpan.step - 1e-9), 1) * ySpan.step;
+    const x = (prevented) => left + prevented / xMax * (right - left);
+    const y = (value) => bottom - (Math.min(Math.max(value, yLow), yHigh) - yLow) / (yHigh - yLow) * (bottom - top);
+    const parts = [];
+    for (let tick = yLow; tick <= yHigh + 1e-9; tick += ySpan.step) {
+      parts.push(line(left, y(tick), right, y(tick), "grid"), text(left - 10, y(tick) + 4, axisMoney(tick), "end"));
+    }
+    for (let tick = 0; tick <= xMax + 1e-9; tick += xScale.step) {
+      parts.push(text(x(tick), bottom + 18, `${Number(tick.toFixed(2))}%`, "middle"));
+    }
+    parts.push(`<polygon points="${x(0)},${y(-cost)} ${x(xMax)},${y(net(xMax, worthLow))} ${x(xMax)},${y(net(xMax, worthHigh))}" class="gain"/>`,
+      line(left, y(0), right, y(0), "axis"),
+      line(x(0), y(-cost), x(xMax), y(net(xMax, worthHigh)), "curve secondary"),
+      line(x(0), y(-cost), x(xMax), y(net(xMax, worthLow)), "curve"));
+    if (reached > 0) {
+      parts.push(text(right - 4, y(net(xMax, worthHigh)) - 8, `${axisMoney(worthHigh)} a life-year`, "end"),
+        text(right - 4, y(net(xMax, worthLow)) - 8, `${axisMoney(worthLow)} a life-year`, "end", "label"));
+    }
+    const paysBack = breakEven(worthLow) <= xMax;
+    if (paysBack) {
+      parts.push(`<circle cx="${x(breakEven(worthHigh))}" cy="${y(0)}" r="3" class="point"/>`,
+        `<circle cx="${x(breakEven(worthLow))}" cy="${y(0)}" r="3" class="point"/>`);
+    }
+    const labelFits = x(effect) + 96 <= right;
+    parts.push(line(x(effect), top - 6, x(effect), bottom, "limit"),
+      text(x(effect) + (labelFits ? 8 : -8), top + 4, `${effectText}% assumed`, labelFits ? "start" : "end", "label"),
+      `<circle cx="${x(effect)}" cy="${y(net(effect, worthLow))}" r="4.5" class="current"/>`,
+      paysBack ? text(x(breakEven(worthLow)) + 8, y(0) + 15, `pays for itself from ${span(breakEven(worthHigh), breakEven(worthLow), oneDecimal, "–", "%")}`, "start", "label halo") : "",
+      `<g class="guide" id="value-guide" visibility="hidden"><line x1="0" y1="${top}" x2="0" y2="${bottom}"/><circle cx="0" cy="0" r="4"/></g>`,
+      text(left, 10, "Net value a year (health gained minus cost)"),
+      text((left + right) / 2, 188, "Share of those deaths a review prevents (%)", "middle"));
+    valueSvg.innerHTML = parts.join("");
+    valueSvg.setAttribute("aria-valuenow", String(effect));
+    valueSvg.setAttribute("aria-valuetext", `${effectText}% prevented; ${oneDecimal(averted(effect))} deaths averted a year; net ${money(net(effect, worthLow))}`);
+    valueState = { x, y, xMax, effect, averted, net, worthLow, worthHigh };
+  }
+
+  const renderers = { desk: renderDesk, minutes: renderMinutes, groups: renderGroups, pilot: renderPilot, value: renderValue };
 
   function update() {
     sync();
@@ -382,10 +487,12 @@
     hideDeskHover();
     hideMinutesHover();
     hidePilotHover();
+    hideValueHover();
     if (!valid) {
       deskState = null;
       minutesState = null;
       pilotState = null;
+      valueState = null;
       return;
     }
     renderers[mode](values);
@@ -581,6 +688,59 @@
     if (!pilotState || !step) return;
     event.preventDefault();
     setPilotDays(pilotState.days + 30 * step);
+  });
+
+  function setEffect(prevented) {
+    const input = form.elements.namedItem("reviewEffectPercent");
+    const target = Math.min(Math.max(Math.round(prevented * 10) / 10, Number(input.min)), Number(input.max));
+    if (target === input.valueAsNumber) return;
+    input.value = target;
+    clearTimeout(timer);
+    update();
+  }
+
+  function hideValueHover() {
+    valueTip.hidden = true;
+    const guide = document.getElementById("value-guide");
+    if (guide) guide.setAttribute("visibility", "hidden");
+  }
+
+  function valueEffectAt(event) {
+    const point = toView(valueSvg, event);
+    const raw = (point.x - valueFrame.left) / (valueFrame.right - valueFrame.left) * valueState.xMax;
+    return Math.min(Math.max(Math.round(raw * 10) / 10, 0), valueState.xMax);
+  }
+
+  function hoverValue(event) {
+    if (!valueState) return;
+    const prevented = valueEffectAt(event);
+    const { x, y, averted, net, worthLow, worthHigh } = valueState;
+    const gx = x(prevented);
+    const gy = y(net(prevented, worthLow));
+    const guide = document.getElementById("value-guide");
+    const [rule, dot] = guide.children;
+    rule.setAttribute("x1", gx);
+    rule.setAttribute("x2", gx);
+    dot.setAttribute("cx", gx);
+    dot.setAttribute("cy", gy);
+    guide.setAttribute("visibility", "visible");
+    placeTip(valueTip, valueSvg, gx, gy - 6, `<strong>${number(prevented, 1)}% prevented</strong> · ${number(averted(prevented), 1)} deaths averted a year<br>`
+      + `net ${money(net(prevented, worthLow))} to ${money(net(prevented, worthHigh))}`
+      + (prevented === valueState.effect ? "" : ` · click to set ${number(prevented, 1)}%`));
+  }
+
+  valueSvg.addEventListener("pointermove", hoverValue);
+  valueSvg.addEventListener("pointerleave", hideValueHover);
+  valueSvg.addEventListener("click", (event) => {
+    if (!valueState) return;
+    setEffect(valueEffectAt(event));
+    hoverValue(event);
+  });
+  valueSvg.addEventListener("keydown", (event) => {
+    const step = arrowStep(event);
+    if (!valueState || !step) return;
+    event.preventDefault();
+    setEffect(valueState.effect + 0.5 * step);
   });
 
   form.addEventListener("input", () => {
